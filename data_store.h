@@ -30,6 +30,7 @@ struct CarData {
     float exhaustO2;        // Lambda do escapamento
     uint16_t rpm;           // Rotação do motor
     float oilTemp;          // Temperatura do óleo (°C)
+    uint16_t pitLimit;      // Status Pit Limit (0 ou 1)
 
     // ---- Simplified Packet 0x14080603 ----
     float speed;            // Velocidade km/h (Wheel Speed RR)
@@ -40,6 +41,10 @@ struct CarData {
     float wgPressure;       // Pressão da wastegate (bar)
     uint16_t twoStepState;  // Status do 2-Step (0 ou 1)
     float battery;          // Tensão da bateria (V)
+    float ethanolPercent;   // % de Etanol no combustível (0-100%)
+    float fuelTemp;         // Temperatura do combustível (°C)
+    float intercoolerTemp;  // Temperatura do intercooler (°C)
+    float backPressure;     // Contra-pressão de escape (bar)
 
     // ---- Simplified Packet 0x14080607 ----
     float lambdaCorrection; // Correção de lambda
@@ -78,6 +83,12 @@ struct CarData {
     float avgKmL;                   // Média de consumo (km/L)
     bool  tripResetFlag;            // Feedback visual de "RESET" no display
     unsigned long tripResetTimestamp; // Quando o reset aconteceu
+
+    // ---- Odômetro + Horímetro (permanentes — nunca zeram) ----
+    float odometerKm;               // Odômetro base NVS (km) — inicia em 277840
+    float odoSessionKm;             // Acumulador da sessão (km) — merge no NVS save
+    float engineHours;              // Horímetro total (horas) — motor ligado
+    unsigned long tripTimeSeconds;  // Tempo de trip (segundos) — zera com trip
 };
 
 // ============================================================

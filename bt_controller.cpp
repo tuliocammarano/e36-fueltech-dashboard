@@ -30,6 +30,12 @@ void initBluetooth() {
     Serial.printf("[BT] Iniciado como '%s'\n", BT_DEVICE_NAME);
 }
 
+void stopBluetooth() {
+    SerialBT.end();
+    btStop();
+    Serial.printf("[BT] Encerrado — Free heap: %u bytes\n", ESP.getFreeHeap());
+}
+
 bool isBTConnected() {
     return SerialBT.hasClient();
 }
@@ -191,13 +197,15 @@ void streamTelemetryBT() {
         }
         sendRDBinaryFrame(105, payload);
 
-        // ID 106: Advance(×10), Battery(×100)
+        // ID 106: Advance(×10), Battery(×100), Ethanol(×10), FuelTemp(×10)
         int16_t adv = d.advance * 10;
         payload[0] = adv & 0xFF; payload[1] = adv >> 8;
         uint16_t bat = d.battery * 100;
         payload[2] = bat & 0xFF; payload[3] = bat >> 8;
-        payload[4] = 0; payload[5] = 0;
-        payload[6] = 0; payload[7] = 0;
+        int16_t eth = d.ethanolPercent * 10;
+        payload[4] = eth & 0xFF; payload[5] = eth >> 8;
+        int16_t ftmp = d.fuelTemp * 10;
+        payload[6] = ftmp & 0xFF; payload[7] = ftmp >> 8;
         sendRDBinaryFrame(106, payload);
 
         // ID 109: 2-Step(0/1), Antilag/3-Step(0/1)
@@ -208,8 +216,24 @@ void streamTelemetryBT() {
         payload[4] = 0; payload[5] = 0;
         payload[6] = 0; payload[7] = 0;
         sendRDBinaryFrame(109, payload);
+
+        // ID 111: Feedback individual SW1..SW8 (1 byte 0/1 cada — cor dos botões no RealDash)
+        for (int b = 0; b < 8; b++) {
+            payload[b] = (d.switchState & (1 << b)) ? 1 : 0;
+        }
+        sendRDBinaryFrame(111, payload);
     }
 }
+
+// Máscara de botões Toggle gerenciados no ESP32:
+//   Bit 2 (SW3): Antilag / 3-Step
+//   Bit 3 (SW4): 2-Step
+//   Bit 5 (SW6): Eletroventilador Manual / Cool-down
+//   Bit 6 (SW7): Pit Limit / Modo Valet (Manobrista)
+//   Bit 7 (SW8): Modo Burnout
+// Demais (SW1 Datalogger, SW2 Partida, SW5 Troca Mapa) são momentâneos (auto-release 200ms).
+static constexpr uint8_t TOGGLE_BUTTON_MASK =
+    (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7);
 
 // ============================================================
 // BT Command Handler (Uplink ← RealDash)
@@ -219,9 +243,6 @@ void streamTelemetryBT() {
 //   0x800 → Next Screen
 //   0x801 → Prev Screen
 //   0x500-0x50F → Virtual Buttons ON/OFF/Toggle
-//
-// Botões 3 e 4 são toggles (Antilag, 2-Step).
-// Demais botões são momentâneos com auto-release de 200ms.
 // ============================================================
 void checkBTCommands() {
     bool connected = SerialBT.hasClient();
@@ -233,8 +254,7 @@ void checkBTCommands() {
         // Auto-release de botões momentâneos (200ms)
         unsigned long now = millis();
         for (int b = 0; b < 8; b++) {
-            // Exceção: botões 3 (Antilag) e 4 (2-Step) são toggles
-            if (b == 2 || b == 3) continue;
+            if (TOGGLE_BUTTON_MASK & (1 << b)) continue;
 
             if ((carData.switchState & (1 << b)) &&
                 (now - buttonReleaseTimers[b] > 200)) {
@@ -244,76 +264,85 @@ void checkBTCommands() {
         unlockCarData();
     }
 
-    if (!connected) return;
+    static uint8_t rxBuf[17];
+    static uint8_t rxPos = 0;
 
-    // Processa frames RealDash CAN do buffer serial
+    if (!connected) {
+        rxPos = 0;
+        return;
+    }
+
+    // Processa frames RealDash CAN (17 bytes) com sincronização byte a byte
+    // Header: 0x44 0x33 0x22 0x11 | ID(4B LE) | Data(8B) | Checksum(1B)
     while (SerialBT.available() > 0) {
-        int firstByte = SerialBT.peek();
+        uint8_t byteIn = (uint8_t)SerialBT.read();
 
-        if (firstByte == 0x44) {
-            // Possível início de frame RealDash
-            if (SerialBT.available() >= 17) {
-                uint8_t buf[17];
-                SerialBT.readBytes(buf, 17);
+        if (rxPos == 0) {
+            if (byteIn == 0x44) rxBuf[rxPos++] = byteIn;
+            continue;
+        }
+        if (rxPos == 1) {
+            if (byteIn == 0x33) rxBuf[rxPos++] = byteIn;
+            else rxPos = (byteIn == 0x44) ? 1 : 0;
+            continue;
+        }
+        if (rxPos == 2) {
+            if (byteIn == 0x22) rxBuf[rxPos++] = byteIn;
+            else rxPos = (byteIn == 0x44) ? 1 : 0;
+            continue;
+        }
+        if (rxPos == 3) {
+            if (byteIn == 0x11) rxBuf[rxPos++] = byteIn;
+            else rxPos = (byteIn == 0x44) ? 1 : 0;
+            continue;
+        }
 
-                // Valida assinatura: 0x44 0x33 0x22 0x11
-                if (buf[1] == 0x33 && buf[2] == 0x22 && buf[3] == 0x11) {
-                    uint32_t frameId = buf[4] | ((uint32_t)buf[5] << 8) |
-                                       ((uint32_t)buf[6] << 16) | ((uint32_t)buf[7] << 24);
-                    uint32_t cleanId = frameId & 0x1FFFFFFF;
+        rxBuf[rxPos++] = byteIn;
+        if (rxPos < 17) continue;
+        rxPos = 0;
 
-                    // ---- Navegação de Tela ----
-                    if (cleanId == 0x800) {
-                        advanceScreen(1);
-                    }
-                    else if (cleanId == 0x801) {
-                        advanceScreen(-1);
-                    }
-                    // ---- Botões Virtuais do SwitchPanel ----
-                    else if (lockCarData(5)) {
-                        // Botão 1
-                        if      (cleanId == 0x501) carData.switchState |=  (1 << 0);
-                        else if (cleanId == 0x500) carData.switchState &= ~(1 << 0);
-                        // Botão 2
-                        else if (cleanId == 0x503) carData.switchState |=  (1 << 1);
-                        else if (cleanId == 0x502) carData.switchState &= ~(1 << 1);
-                        // Botão 3 — Toggle (Antilag)
-                        else if (cleanId == 0x505) carData.switchState ^=  (1 << 2);
-                        else if (cleanId == 0x504) carData.switchState &= ~(1 << 2);
-                        // Botão 4 — Toggle (2-Step)
-                        else if (cleanId == 0x507) carData.switchState ^=  (1 << 3);
-                        else if (cleanId == 0x506) carData.switchState &= ~(1 << 3);
-                        // Botão 5
-                        else if (cleanId == 0x509) carData.switchState |=  (1 << 4);
-                        else if (cleanId == 0x508) carData.switchState &= ~(1 << 4);
-                        // Botão 6
-                        else if (cleanId == 0x50B) carData.switchState |=  (1 << 5);
-                        else if (cleanId == 0x50A) carData.switchState &= ~(1 << 5);
-                        // Botão 7
-                        else if (cleanId == 0x50D) carData.switchState |=  (1 << 6);
-                        else if (cleanId == 0x50C) carData.switchState &= ~(1 << 6);
-                        // Botão 8
-                        else if (cleanId == 0x50F) carData.switchState |=  (1 << 7);
-                        else if (cleanId == 0x50E) carData.switchState &= ~(1 << 7);
+        // Valida checksum (soma simples dos 16 primeiros bytes)
+        uint8_t chk = 0;
+        for (int i = 0; i < 16; i++) chk += rxBuf[i];
+        if (chk != rxBuf[16]) {
+            continue;
+        }
 
-                        // Atualiza timer de auto-release para botões momentâneos
-                        for (int b = 0; b < 8; b++) {
-                            if (cleanId == (uint32_t)(0x501 + (b * 2))) {
-                                buttonReleaseTimers[b] = millis();
-                            }
-                        }
+        uint32_t frameId = rxBuf[4] | ((uint32_t)rxBuf[5] << 8) |
+                           ((uint32_t)rxBuf[6] << 16) | ((uint32_t)rxBuf[7] << 24);
+        uint32_t cleanId = frameId & 0x1FFFFFFF;
 
-                        unlockCarData();
-                    }
+        // ---- Navegação de Tela ----
+        if (cleanId == 0x800) {
+            advanceScreen(1);
+        }
+        else if (cleanId == 0x801) {
+            advanceScreen(-1);
+        }
+        // ---- Botões Virtuais do SwitchPanel (0x500..0x50F) ----
+        else if (cleanId >= 0x500 && cleanId <= 0x50F && lockCarData(5)) {
+            unsigned long nowMs = millis();
+            uint8_t btnIdx = (uint8_t)((cleanId - 0x500) >> 1); // 0..7 -> SW1..SW8
+            bool isOnCmd   = ((cleanId & 1U) != 0U);            // ímpar = ON, par = OFF
+            uint8_t bit    = (uint8_t)(1U << btnIdx);
+
+            if (TOGGLE_BUTTON_MASK & bit) {
+                // Botões Toggle no ESP32: alterna no ON com debounce 250ms; ignora release OFF
+                if (isOnCmd && (buttonReleaseTimers[btnIdx] == 0 || (nowMs - buttonReleaseTimers[btnIdx] > 250))) {
+                    carData.switchState ^= bit;
+                    buttonReleaseTimers[btnIdx] = nowMs;
                 }
             } else {
-                // Frame incompleto — espera mais dados
-                break;
+                // Botões Momentâneos: SET no ON + renova auto-release; CLEAR no OFF
+                if (isOnCmd) {
+                    carData.switchState |= bit;
+                    buttonReleaseTimers[btnIdx] = nowMs;
+                } else {
+                    carData.switchState &= (uint8_t)~bit;
+                }
             }
-        }
-        else {
-            // Byte fora de sincronia — descarta
-            SerialBT.read();
+
+            unlockCarData();
         }
     }
 }

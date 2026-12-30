@@ -57,10 +57,12 @@
       <value name="FT - EGT 8 (C)" offset="6" length="2" signed="true" />
     </frame>
 
-    <!-- ID 106: Advance(×10), Battery(×100) -->
+    <!-- ID 106: Advance(×10), Battery(×100), Ethanol(×10), FuelTemp(×10) -->
     <frame id="106">
       <value name="FT - Avanco Ignicao (deg)" offset="0" length="2" signed="true" conversion="V/10" />
       <value name="FT - Bateria (V)" offset="2" length="2" signed="false" conversion="V/100" />
+      <value name="FT - Etanol (%)" offset="4" length="2" signed="true" conversion="V/10" />
+      <value name="FT - Temp Combustivel (C)" offset="6" length="2" signed="true" conversion="V/10" />
     </frame>
 
     <!-- ID 107: DutyA(×10), DutyB(×10), Fan, WGPress(×1000) -->
@@ -88,6 +90,18 @@
       <value name="FT - Consumo Inst. (L/h)" offset="2" length="2" signed="true" conversion="V/10" />
       <value name="FT - Eficiencia (km/L)" offset="4" length="2" signed="true" conversion="V/10" />
       <value name="FT - Media Trip (km/L)" offset="6" length="2" signed="true" conversion="V/10" />
+    </frame>
+
+    <!-- ID 111: Estado dos 8 botões virtuais do SwitchPanel (0/1 — usar no Input do botão + Warning=1 para cor ativa!) -->
+    <frame id="111">
+      <value name="FT - SW1 Datalogger" offset="0" length="1" signed="false" />
+      <value name="FT - SW2 Partida" offset="1" length="1" signed="false" />
+      <value name="FT - SW3 Antilag" offset="2" length="1" signed="false" />
+      <value name="FT - SW4 2-Step" offset="3" length="1" signed="false" />
+      <value name="FT - SW5 Troca Mapa" offset="4" length="1" signed="false" />
+      <value name="FT - SW6 Eletroventilador" offset="5" length="1" signed="false" />
+      <value name="FT - SW7 Pit/Valet" offset="6" length="1" signed="false" />
+      <value name="FT - SW8 Burnout" offset="7" length="1" signed="false" />
     </frame>
 
   </frames>

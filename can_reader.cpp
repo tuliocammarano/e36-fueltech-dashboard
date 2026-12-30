@@ -6,6 +6,7 @@
 // ============================================================
 #include "can_reader.h"
 #include "data_store.h"
+#include "layout_config.h"
 #include <SPI.h>
 #include <mcp2515.h>
 
@@ -22,8 +23,10 @@ static uint16_t ftPayloadExpected = 0;
 static uint8_t  ftNextSegment     = 0;
 static unsigned long ftSegmentTimestamp = 0;
 
-// ---- Estado do EMA para cálculo de consumo ----
+// ---- Estado do EMA e Integração para cálculo de consumo e odômetro ----
 static float emaFilteredLPH = 0.0f;
+static unsigned long lastIntegrationMs = 0;
+static unsigned long tripTimeMsAccum = 0;
 
 // ============================================================
 // initCAN() — Inicializa MCP2515 via Hardware SPI
@@ -60,6 +63,18 @@ static void parseMeasures(const uint8_t* payload, uint16_t length) {
         else if (dataId == 0x0045) carData.dutyA       = value * 0.1f;    // Duty A (×0.1%)
         else if (dataId == 0x0048) carData.twoStepState = value;          // 2-Step (0/1)
         else if (dataId == 0x0183) carData.wgPressure  = value * 0.001f;  // WG (×0.001 bar)
+        else if (dataId == 0x021C) {
+            if (value >= 0 && value <= 1000) carData.ethanolPercent = value * 0.1f; // Etanol (0-100%)
+        }
+        else if (dataId == 0x021D || dataId == 0x028D || dataId == 0x051A) {
+            if (value >= -500 && value <= 1500) carData.fuelTemp = value * 0.1f; // Temp Combustível (°C)
+        }
+        else if (dataId == 0x008B) {
+            if (value >= -500 && value <= 2000) carData.intercoolerTemp = value * 0.1f; // Temp Intercooler (°C)
+        }
+        else if (dataId == 0x0177) {
+            carData.backPressure = value * 0.001f; // Contra-pressão (bar)
+        }
     }
 }
 
@@ -129,38 +144,51 @@ static void decodeFT600(uint32_t canId, const uint8_t* d) {
             carData.gear = (int8_t)decodeS16BE(d[6], d[7]);
             break;
 
-        // 0x14080602 — Exhaust O2, RPM, Oil Temp
+        // 0x14080602 — Exhaust O2, RPM, Oil Temp, Pit Limit
         case FTCAN_ID_0x602:
             carData.exhaustO2 = decodeS16BE(d[0], d[1]) * 0.001f;    // lambda
             carData.rpm       = decodeU16BE(d[2], d[3]);               // RPM direto
             carData.oilTemp   = decodeS16BE(d[4], d[5]) * 0.1f;      // °C
+            carData.pitLimit  = decodeU16BE(d[6], d[7]);               // Pit limit
             break;
 
         // 0x14080603 — Wheel Speeds (RR nos bytes 4-5)
         case FTCAN_ID_0x603: {
             uint16_t rr = decodeU16BE(d[4], d[5]);
             if (rr != 0xFFFF && rr != 0x7FFF && rr > 0) {
-                carData.speed = rr * 0.1f; // Escala oficial FuelTech
-            } else if (rr == 0) {
-                carData.speed = 0.0f;
+                float spd = rr * 0.1f; // Escala oficial FuelTech
+                carData.speed = (spd >= SPEED_MIN_VALID_KMH) ? spd : 0.0f;
+            } else {
+                carData.speed = 0.0f;  // 0xFFFF, 0x7FFF ou 0 = veículo parado
             }
-            // Valores 0xFFFF/0x7FFF = sem sensor → mantém último valor válido
             break;
         }
 
-        // 0x14080607 — Lambda Corr, Inj Time A (campos úteis)
+        // 0x14080604 — Wastegate, Backpressure, Battery (se transmitido no Simplified)
+        case FTCAN_ID_0x604: {
+            int16_t wgRaw = decodeS16BE(d[0], d[1]);
+            int16_t bpRaw = decodeS16BE(d[2], d[3]);
+            if (wgRaw != 0) carData.wgPressure   = wgRaw * 0.001f;
+            if (bpRaw != 0) carData.backPressure = bpRaw * 0.001f;
+            break;
+        }
+
+        // 0x14080607 — Lambda Corr, Fuel Flow, Inj Time A/B
         case FTCAN_ID_0x607:
             carData.lambdaCorrection = decodeS16BE(d[0], d[1]) * 0.1f;   // %
+            carData.fuelFlowTotal    = decodeS16BE(d[2], d[3]) * 0.1f;   // L/min
             carData.injTimeA         = decodeS16BE(d[4], d[5]) * 0.01f;  // ms
+            carData.injTimeB         = decodeS16BE(d[6], d[7]) * 0.01f;  // ms
             break;
 
-        // 0x14080608 — Oil Temp (fallback), Trans Temp (campos úteis)
+        // 0x14080608 — Oil Temp (fallback), Trans Temp, Fuel Cons, Brake Press
         case FTCAN_ID_0x608: {
             float oilTemp608 = decodeS16BE(d[0], d[1]) * 0.1f;
             if (carData.oilTemp == 0.0f) {
                 carData.oilTemp = oilTemp608;
             }
-            carData.transTemp = decodeS16BE(d[2], d[3]) * 0.1f;
+            carData.transTemp     = decodeS16BE(d[2], d[3]) * 0.1f;
+            carData.brakePressure = decodeS16BE(d[6], d[7]) * 0.001f;
             break;
         }
 
@@ -211,67 +239,115 @@ static void decodeEGT(uint32_t canId, const uint8_t* d) {
 // ============================================================
 
 static void calculateFuelConsumption() {
-    static unsigned long lastIntegrationMs = 0;
     unsigned long now = millis();
+    GlobalConfig g = getGlobalConfig();
+
+    // ============================================================
+    // Integração de DISTÂNCIA + ODO + HORÍMETRO + TRIP TIME
+    // ============================================================
+    if (lastIntegrationMs > 0 && now > lastIntegrationMs) {
+        unsigned long dt_ms = now - lastIntegrationMs;
+
+        // Proteção contra saltos anômalos de tempo (ex: atraso de tarefa ou watchdog)
+        if (dt_ms > 1000) {
+            dt_ms = 0;
+        }
+
+        float dt_h = (float)dt_ms / 3600000.0f;
+
+        // Distância: acumula apenas com velocidade real válida (calibrada para casar com odômetro original)
+        if (carData.speed >= SPEED_MIN_VALID_KMH) {
+            float calibratedSpeed = carData.speed * g.speedCalFactor;
+            float dKm = calibratedSpeed * dt_h;
+            carData.totalDistanceKm += dKm;
+            carData.odoSessionKm    += dKm;  // Acumula perto de 0 (precisão float OK)
+
+            // Trip time: acumula ms, converte a cada segundo
+            tripTimeMsAccum += dt_ms;
+            if (tripTimeMsAccum >= 1000) {
+                carData.tripTimeSeconds += tripTimeMsAccum / 1000;
+                tripTimeMsAccum %= 1000;
+            }
+        }
+
+        // Horímetro: acumula enquanto motor ligado com rotação ativa (> 300 RPM)
+        if (carData.rpm > 300) {
+            carData.engineHours += dt_h;
+        }
+    }
 
     if (carData.rpm < 100 || carData.injTimeA < 0.1f) {
-        // Motor desligado ou RPM muito baixo → zerar instantâneo
+        // Motor desligado ou DFCO → zerar consumo instantâneo
         emaFilteredLPH = 0.0f;
         carData.fuelFlowLPH = 0.0f;
         carData.fuelEffKML  = 0.0f;
-        lastIntegrationMs = now; // Evita dt gigante ao religar
+        lastIntegrationMs = now;
+
+        // Recalcula média mesmo sem consumo (distância pode ter mudado)
+        if (carData.totalFuelLiters > 0.001f) {
+            float avg = carData.totalDistanceKm / carData.totalFuelLiters;
+            carData.avgKmL = (avg > 99.9f) ? 99.9f : avg;
+        }
         return;
     }
 
-    // Duty Cycle (adimensional, 0.0 a 1.0)
-    float duty = carData.injTimeA * (float)carData.rpm / 120000.0f;
+    // Pulso efetivo de injeção (subtrai Dead Time / latência de abertura do injetor)
+    float injPulseEffective = carData.injTimeA - g.injectorDeadTimeMs;
+    if (injPulseEffective < 0.0f) injPulseEffective = 0.0f;
 
-    // Fluxo total de todos os cilindros (cc/min)
-    float flowCcMin = (float)NUM_CYLINDERS * duty * INJECTOR_FLOW_CC_MIN;
+    // Duty Cycle efetivo (adimensional, 0.0 a 1.0)
+    float duty = injPulseEffective * (float)carData.rpm / 120000.0f;
+
+    // ---- Correção dinâmica por pressão diferencial ----
+    // ΔP = Rail (abs) - MAP (abs) → vazão real = Q_rated × √(ΔP/ΔP_rated)
+    float deltaP = carData.fuelPressure - carData.map;
+    float dpCorrection = 1.0f;
+    if (deltaP > 0.5f && isfinite(g.injectorRatedDpBar) && g.injectorRatedDpBar > 0.1f) {
+        dpCorrection = sqrtf(deltaP / g.injectorRatedDpBar);
+    }
+
+    // Fluxo total corrigido (cc/min)
+    float flowCcMin = (float)NUM_CYLINDERS * duty * g.injectorFlowCcMin * dpCorrection;
 
     // Conversão para L/h: cc/min × 60 / 1000 = cc/min × 0.06
     float instantLPH = flowCcMin * 0.06f;
 
-    // ---- EMA Filter 80/20 (suaviza DFCO / Decel) ----
+    // ---- EMA Filter 80/20 (apenas para exibição suave na tela) ----
     emaFilteredLPH = emaFilteredLPH * (1.0f - EMA_ALPHA)
                    + instantLPH    * EMA_ALPHA;
 
     carData.fuelFlowLPH = emaFilteredLPH;
 
     // ---- Eficiência instantânea km/L ----
-    if (emaFilteredLPH > 0.5f && carData.speed >= 1.0f) {
-        float kml = carData.speed / emaFilteredLPH;
+    if (emaFilteredLPH > 0.5f && carData.speed >= SPEED_MIN_VALID_KMH) {
+        float calibratedSpeed = carData.speed * g.speedCalFactor;
+        float kml = calibratedSpeed / emaFilteredLPH;
         carData.fuelEffKML = (kml > 99.9f) ? 99.9f : kml;
     } else {
         carData.fuelEffKML = 0.0f;
     }
 
     // ============================================================
-    // Trip Average — Integração numérica (Euler, dt em horas)
-    // ============================================================
-    // Distância: ∫ speed(km/h) · dt(h) = km
-    // Combustível: ∫ fuelFlow(L/h) · dt(h) = L
-    // Média: totalDistance / totalFuel = km/L
+    // Trip Average — Integração de COMBUSTÍVEL
+    // Integração física sobre a vazão instantânea (instantLPH)
     // ============================================================
     if (lastIntegrationMs > 0 && now > lastIntegrationMs) {
-        float dt_h = (float)(now - lastIntegrationMs) / 3600000.0f;
+        unsigned long dt_ms = now - lastIntegrationMs;
+        if (dt_ms <= 1000) {
+            float dt_h = (float)dt_ms / 3600000.0f;
 
-        // Acumula distância (só com veículo em movimento)
-        if (carData.speed > 0.5f) {
-            carData.totalDistanceKm += carData.speed * dt_h;
-        }
+            // Acumula combustível (só com vazão efetiva)
+            if (instantLPH > 0.01f) {
+                carData.totalFuelLiters += instantLPH * dt_h;
+            }
 
-        // Acumula combustível (só com motor consumindo)
-        if (emaFilteredLPH > 0.1f) {
-            carData.totalFuelLiters += emaFilteredLPH * dt_h;
-        }
-
-        // Calcula média (proteção contra divisão por zero)
-        if (carData.totalFuelLiters > 0.001f) {
-            float avg = carData.totalDistanceKm / carData.totalFuelLiters;
-            carData.avgKmL = (avg > 99.9f) ? 99.9f : avg;
-        } else {
-            carData.avgKmL = 0.0f;
+            // Calcula média
+            if (carData.totalFuelLiters > 0.001f) {
+                float avg = carData.totalDistanceKm / carData.totalFuelLiters;
+                carData.avgKmL = (avg > 99.9f) ? 99.9f : avg;
+            } else {
+                carData.avgKmL = 0.0f;
+            }
         }
     }
     lastIntegrationMs = now;
@@ -305,14 +381,19 @@ void processCANMessages() {
             case FTCAN_ID_0x601:
             case FTCAN_ID_0x602:
             case FTCAN_ID_0x603:
+            case FTCAN_ID_0x604:
             case FTCAN_ID_0x607:
             case FTCAN_ID_0x608:
-                decodeFT600(id, d);
+                if (message.can_dlc >= 8) {
+                    decodeFT600(id, d);
+                }
                 break;
 
             case EGT4_MODEL_A:
             case EGT4_MODEL_B:
-                decodeEGT(id, d);
+                if (message.can_dlc >= 8) {
+                    decodeEGT(id, d);
+                }
                 break;
 
             default: {
@@ -340,7 +421,13 @@ void processCANMessages() {
 
     // CAN timeout — marca offline se sem dados por CAN_TIMEOUT_MS
     if (millis() - carData.lastCanUpdateMs > CAN_TIMEOUT_MS) {
-        carData.canActive = false;
+        carData.canActive   = false;
+        carData.speed       = 0.0f;
+        carData.rpm         = 0;
+        carData.injTimeA    = 0.0f;
+        carData.fuelFlowLPH = 0.0f;
+        carData.fuelEffKML  = 0.0f;
+        lastIntegrationMs   = 0;  // Zera relógio para evitar salto de tempo ao religar
     }
 
     // Timeout de segmentos parciais (evita buffer preso indefinidamente)
@@ -353,11 +440,13 @@ void processCANMessages() {
 }
 
 // ============================================================
-// sendVirtualButtons() — SwitchPanel → FuelTech via CAN
+// sendVirtualButtons() — SwitchPanel-8 → FuelTech via CAN
 // ============================================================
-// Transmite o bitmask dos 8 botões virtuais (controlados via RealDash)
-// para a FuelTech no Byte 2 do frame CAN.
-// ID descoberto via sniffer: 0x12200320 (Extended Frame).
+// Protocolo oficial FTCAN 2.0 SwitchPanel-8 (0x12200320, 29-bit):
+//   Byte 0..1 = 0xFF 0xFF
+//   Byte 2    = Botões 1..4 (bits 0..3)
+//   Byte 3    = Botões 5..8 (bits 0..3)
+//   Byte 4..7 = 0x00
 // ============================================================
 
 void sendVirtualButtons() {
@@ -372,7 +461,10 @@ void sendVirtualButtons() {
     frame.can_dlc = 8;
     frame.can_id  = SWITCHPANEL_TX_ID | CAN_EFF_FLAG;
     memset(frame.data, 0, 8);
-    frame.data[2] = sw; // Byte 2 = bitmask dos botões
+    frame.data[0] = 0xFF;
+    frame.data[1] = 0xFF;
+    frame.data[2] = sw & 0x0F;         // Botões 1..4
+    frame.data[3] = (sw >> 4) & 0x0F;  // Botões 5..8
 
     mcp2515.sendMessage(&frame);
 }

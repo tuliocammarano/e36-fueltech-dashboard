@@ -2,6 +2,7 @@
 // data_store.cpp — Definições da CarData e Mutex
 // ============================================================
 #include "data_store.h"
+#include "layout_config.h"
 
 // ============================================================
 // Instância global (única definição — ODR compliant)
@@ -19,6 +20,8 @@ void initDataStore() {
     carData.currentScreen = 0;
     carData.loggingActive = true;
     carData.trackMode = true;       // Boot em Track Mode (WiFi OFF)
+    carData.ethanolPercent = 0.0f;
+    carData.fuelTemp = 0.0f;
     for (int i = 0; i < 8; i++) {
         carData.egt[i] = 0.0f;
         carData.egtError[i] = false;
@@ -50,10 +53,12 @@ void unlockCarData() {
 }
 
 void advanceScreen(int direction) {
+    uint8_t total = getTotalScreenCount();
+    if (total < 1) total = 1;
     if (lockCarData()) {
         int s = (int)carData.currentScreen + direction;
-        if (s < 0) s = NUM_SCREENS - 1;
-        if (s >= NUM_SCREENS) s = 0;
+        if (s < 0) s = total - 1;
+        if (s >= total) s = 0;
         carData.currentScreen = (uint8_t)s;
         unlockCarData();
     }
@@ -64,11 +69,12 @@ void resetTripAverage() {
         carData.totalDistanceKm = 0.0f;
         carData.totalFuelLiters = 0.0f;
         carData.avgKmL = 0.0f;
+        carData.tripTimeSeconds = 0;
         carData.tripResetFlag = true;
         carData.tripResetTimestamp = millis();
         unlockCarData();
     }
-    Serial.println(F("[TRIP] Média de consumo zerada"));
+    Serial.println(F("[TRIP] Trip + tempo zerados (ODO/HRS preservados)"));
 }
 
 // ============================================================
@@ -78,28 +84,63 @@ void resetTripAverage() {
 static Preferences tripNVS;
 
 void saveTripToNVS() {
+    float dist = 0, fuel = 0, odo = 0, eng = 0;
+    unsigned long tsec = 0;
+
+    if (lockCarData(50)) {
+        // Merge distância da sessão no odômetro base antes de gravar
+        carData.odometerKm += carData.odoSessionKm;
+        carData.odoSessionKm = 0.0f;
+        dist = carData.totalDistanceKm;
+        fuel = carData.totalFuelLiters;
+        odo  = carData.odometerKm;
+        eng  = carData.engineHours;
+        tsec = carData.tripTimeSeconds;
+        unlockCarData();
+    } else {
+        return;
+    }
+
     tripNVS.begin("trip", false);
-    tripNVS.putFloat("distKm", carData.totalDistanceKm);
-    tripNVS.putFloat("fuelL",  carData.totalFuelLiters);
+    tripNVS.putFloat("distKm", dist);
+    tripNVS.putFloat("fuelL",  fuel);
+    tripNVS.putFloat("odoKm",  odo);
+    tripNVS.putFloat("engH",   eng);
+    tripNVS.putULong("tripSec", tsec);
     tripNVS.end();
-    Serial.println(F("[NVS] Trip salvo"));
+    Serial.println(F("[NVS] Trip + ODO salvo"));
 }
 
 void loadTripFromNVS() {
-    tripNVS.begin("trip", true);
+    tripNVS.begin("trip", false); // read/write para suportar migração de versão
+    uint8_t odoVer = tripNVS.getUChar("odoVer", 0);
     float dist = tripNVS.getFloat("distKm", 0.0f);
     float fuel = tripNVS.getFloat("fuelL",  0.0f);
+    float odo  = tripNVS.getFloat("odoKm",  278534.0f);  // Base alinhada: 278534 km
+    float eng  = tripNVS.getFloat("engH",   0.0f);
+    unsigned long tsec = tripNVS.getULong("tripSec", 0);
+
+    // Migração única para o odômetro solicitado pelo usuário (278534 km)
+    if (odoVer < 3) {
+        odo = 278534.0f;
+        tripNVS.putFloat("odoKm", odo);
+        tripNVS.putUChar("odoVer", 3);
+    }
     tripNVS.end();
 
     if (lockCarData()) {
         carData.totalDistanceKm = dist;
         carData.totalFuelLiters = fuel;
+        carData.odometerKm      = odo;
+        carData.odoSessionKm    = 0.0f;
+        carData.engineHours     = eng;
+        carData.tripTimeSeconds = tsec;
         if (fuel > 0.001f) {
             carData.avgKmL = dist / fuel;
         }
         unlockCarData();
     }
-    Serial.printf("[NVS] Trip restaurado: %.1f km, %.1f L\n", dist, fuel);
+    Serial.printf("[NVS] ODO: %.0f km | Hrs: %.1f h | Trip: %.1f km\n", odo, eng, dist);
 }
 
 // ============================================================

@@ -4,8 +4,9 @@
 #ifndef BT_CONTROLLER_H
 #define BT_CONTROLLER_H
 
-// Inicializa Bluetooth Classic SPP
+// Inicializa / encerra Bluetooth Classic SPP
 void initBluetooth();
+void stopBluetooth();
 
 // Envia todos os canais de telemetria via protocolo RealDash CAN (44).
 // Frames rápidos (20Hz) e lentos (5Hz). Chamado pelo HMI Task.

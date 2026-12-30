@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>E36 Dashboard v2 — Configurador Visual OLED (128x32)</title>
+<style>
+  :root {
+    --bg: #0f1217; --card: #181d25; --card2: #202733; --border: #2c3545;
+    --text: #e8edf5; --muted: #8b96a8; --accent: #3b82f6; --green: #22c55e;
+    --amber: #f59e0b; --red: #ef4444; --purple: #a855f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 14px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; }
+  h1 { font-size: 17px; margin: 0; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  button { background: var(--card2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-weight: 600; transition: border-color .12s, background .12s; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.save { background: #16a34a; border-color: #16a34a; color: #fff; }
+  button.amber { background: #b45309; border-color: #d97706; color: #fff; }
+  button.danger { background: #7f1d1d; border-color: #991b1b; color: #fecaca; }
+  button.sm { padding: 4px 8px; font-size: 11px; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--card2); border: 1px solid var(--border); white-space: nowrap; }
+  .pill.ok { border-color: var(--green); color: var(--green); }
+  .pill.warn { border-color: var(--amber); color: var(--amber); }
+  .pill.err { border-color: var(--red); color: var(--red); }
+  .ip-in { background: #10141c; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; width: 132px; font-family: ui-monospace, Consolas, monospace; }
+
+  .workspace { display: grid; grid-template-columns: 290px minmax(420px, 1fr) 300px; gap: 12px; align-items: start; margin-bottom: 14px; }
+  @media (max-width: 1180px) { .workspace { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .panel-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+
+  .screen-list { display: flex; flex-direction: column; gap: 5px; }
+  .screen-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 9px; border-radius: 8px; background: var(--card2); border: 1px solid var(--border); cursor: pointer; font-size: 12px; }
+  .screen-item.active { border-color: var(--accent); background: #1d2b44; }
+  .screen-item.fixed { opacity: .65; cursor: default; border-style: dashed; }
+  .screen-idx { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); width: 18px; }
+  .screen-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .screen-cnt { font-size: 10px; color: var(--muted); background: #10141c; padding: 2px 6px; border-radius: 99px; }
+
+  .cat-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cat-tab { font-size: 11px; padding: 3px 7px; border-radius: 6px; background: #10141c; border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .cat-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .catalog { max-height: 310px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
+  .metric-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 7px; background: #121721; border: 1px solid var(--border); cursor: grab; font-size: 12px; user-select: none; }
+  .metric-item:hover { border-color: var(--accent); background: #192234; }
+  .metric-src { font-size: 10px; font-family: ui-monospace, Consolas, monospace; color: var(--muted); background: #0a0d12; padding: 1px 5px; border-radius: 4px; }
+
+  .oled-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .oled-bezel { background: #05070a; border: 2px solid #2c3545; border-radius: 12px; padding: 14px; box-shadow: inset 0 0 24px rgba(0,0,0,.9), 0 6px 24px rgba(0,0,0,.5); max-width: 100%; overflow-x: auto; }
+  #oledCanvas { display: block; image-rendering: pixelated; cursor: crosshair; border: 1px solid #1e293b; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; width: 100%; font-size: 12px; color: var(--muted); }
+  .toolbar-grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .coord-pill { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--green); background: #0a0d12; border: 1px solid var(--border); padding: 3px 8px; border-radius: 6px; }
+
+  .sim-box { background: #121721; border: 1px solid var(--border); border-radius: 10px; padding: 10px; width: 100%; display: flex; flex-direction: column; gap: 8px; }
+  .sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .sim-item { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+  .sim-item span { display: flex; justify-content: space-between; }
+  .sim-item b { color: var(--text); font-family: ui-monospace, Consolas, monospace; }
+  .sim-item input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+  input[type=text], input[type=number], select { background: #10141c; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; font-size: 12px; width: 100%; }
+  .checks { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; }
+  .checks label { flex-direction: row; align-items: center; gap: 5px; font-size: 12px; color: var(--text); cursor: pointer; }
+  .checks input { width: auto; margin: 0; }
+
+  .widget-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .wchip { font-size: 11px; padding: 4px 8px; border-radius: 6px; background: #10141c; border: 1px solid var(--border); cursor: pointer; }
+  .wchip.active { border-color: var(--accent); background: #1d2b44; color: #fff; }
+
+  .section { margin-bottom: 14px; }
+  .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px 4px; font-weight: 700; }
+  .global-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  #log { background: #0a0d12; border: 1px solid var(--border); border-radius: 10px; padding: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #94a3b8; height: 110px; overflow-y: auto; white-space: pre-wrap; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>E36 Dashboard v2 &mdash; Configurador Visual OLED (128&times;32)</h1>
+    <div class="sub">Monte suas telas offline com drag &amp; drop (48 canais FTCAN 2.0 + EGT + Trip) e envie via Wi-Fi no Modo OTA/Config</div>
+  </div>
+  <div class="bar">
+    <span id="stWifi" class="pill warn">Wi-Fi: Offline (Editando local)</span>
+    <input id="espIp" class="ip-in" value="192.168.25.93" placeholder="IP do ESP32" title="IP exibido na tela WIFI READY do OLED">
+    <button id="btnConn" class="primary">Conectar Wi-Fi</button>
+    <button id="btnRead" disabled>Ler da Placa</button>
+    <button id="btnPreview" class="amber" disabled title="Envia para RAM e exibe a tela atual no OLED fisico">Preview no OLED</button>
+    <button id="btnSave" class="save" disabled>Salvar na Flash</button>
+    <button id="btnExp">Exportar JSON</button>
+    <button id="btnImp">Importar JSON</button>
+    <button id="btnReset" class="danger">Reset Padrao</button>
+    <button id="btnReboot" disabled title="Sai do Modo Wi-Fi e reinicia o painel no modo normal (CAN + Bluetooth)">Sair p/ Track Mode</button>
+  </div>
+</header>
+
+<div class="workspace">
+  <!-- ESQUERDA: TELAS + CATALOGO -->
+  <div class="panel">
+    <div class="panel-title">
+      <span>Telas (<span id="scrCount">7</span>/8)</span>
+      <div style="display:flex;gap:4px">
+        <button class="sm primary" id="btnAddScr">+ Tela</button>
+        <button class="sm" id="btnDupScr" title="Duplicar tela atual">Dup</button>
+        <button class="sm" id="btnScrUp" title="Mover para cima">&uarr;</button>
+        <button class="sm" id="btnScrDn" title="Mover para baixo">&darr;</button>
+        <button class="sm danger" id="btnDelScr" title="Remover tela">&times;</button>
+      </div>
+    </div>
+    <div id="screenList" class="screen-list"></div>
+
+    <div class="row" style="margin-top:2px">
+      <label>Nome da Tela<input type="text" id="scrName" maxlength="15"></label>
+      <label style="justify-content:flex-end">
+        <span class="checks"><label><input type="checkbox" id="scrStatusBar"> Barra lateral (14px)</label></span>
+      </label>
+    </div>
+
+    <div style="background:#121721;border:1px solid var(--border);border-radius:8px;padding:7px;display:flex;flex-direction:column;gap:6px">
+      <label>Trocar fonte em lote (widgets de texto)
+        <select id="bulkFont"></select>
+      </label>
+      <div class="row">
+        <button class="sm" id="btnBulkScr">Aplicar nesta Tela</button>
+        <button class="sm primary" id="btnBulkAll">Aplicar em Todas</button>
+      </div>
+    </div>
+
+    <div class="panel-title" style="margin-top:6px">
+      <span>Catalogo FuelTech (48 canais)</span>
+    </div>
+    <input type="text" id="catSearch" placeholder="Buscar canal (ex: egt, pressao, etanol...)">
+    <div id="catTabs" class="cat-tabs"></div>
+    <div id="catalogList" class="catalog"></div>
+    <div class="hint">Clique ou arraste qualquer canal para o display OLED ao lado.</div>
+  </div>
+
+  <!-- CENTRO: CANVAS OLED + SIMULADOR -->
+  <div class="panel oled-stage">
+    <div class="toolbar">
+      <div class="toolbar-grp">
+        <label style="flex-direction:row;align-items:center;gap:5px">Zoom
+          <select id="selZoom" style="width:auto">
+            <option value="4">4x</option>
+            <option value="6" selected>6x</option>
+            <option value="7">7x</option>
+            <option value="8">8x</option>
+          </select>
+        </label>
+        <label style="flex-direction:row;align-items:center;gap:5px">Cor
+          <select id="selColor" style="width:auto">
+            <option value="#f8fafc" selected>Branco OLED</option>
+            <option value="#38bdf8">Azul Cyan</option>
+            <option value="#fbbf24">Ambar BMW</option>
+          </select>
+        </label>
+        <span class="checks">
+          <label><input type="checkbox" id="chkGrid" checked> Grade</label>
+          <label><input type="checkbox" id="chkSnap" checked> Snap 2px</label>
+        </span>
+      </div>
+      <span id="coordPill" class="coord-pill">X: 0  Y: 0</span>
+    </div>
+
+    <div class="oled-bezel">
+      <canvas id="oledCanvas" width="768" height="192"></canvas>
+    </div>
+
+    <div class="toolbar">
+      <div class="hint">Arraste widgets no canvas &bull; Setas: mover 1px (Shift: 4px) &bull; Delete: remover</div>
+      <div class="toolbar-grp">
+        <button class="sm" id="btnPrevOff" disabled title="Volta o OLED da placa para a tela WIFI READY">OLED: Mostrar IP</button>
+      </div>
+    </div>
+
+    <div class="sim-box">
+      <div class="panel-title">
+        <span>Simulador de Telemetria (Preview em Tempo Real)</span>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button class="sm" onclick="applySimPreset('idle')">Lenta</button>
+          <button class="sm" onclick="applySimPreset('cruise')">Cruzeiro</button>
+          <button class="sm" onclick="applySimPreset('wot')">WOT Turbo</button>
+          <button class="sm danger" onclick="applySimPreset('alert')">Alerta!</button>
+        </div>
+      </div>
+      <div id="simSliders" class="sim-grid"></div>
+    </div>
+  </div>
+
+  <!-- DIREITA: INSPETOR DO WIDGET -->
+  <div class="panel">
+    <div class="panel-title">
+      <span>Widgets na Tela (<span id="widCount">0</span>/8)</span>
+    </div>
+    <div id="widgetChips" class="widget-chips"></div>
+
+    <div id="noWidgetMsg" class="hint" style="padding:14px 0;text-align:center">
+      Selecione um widget no display OLED ou adicione um canal do catalogo a esquerda.
+    </div>
+
+    <div id="widgetEditor" style="display:none;flex-direction:column;gap:9px">
+      <label>Canal / Metrica
+        <select id="wMetric"></select>
+      </label>
+
+      <label>Estilo de Exibicao
+        <select id="wStyle">
+          <option value="0">Texto / Numero</option>
+          <option value="1">Barra Horizontal (Solida)</option>
+          <option value="2">Barra Segmentada (Tacometro)</option>
+          <option value="3">Histograma (Barras no Tempo)</option>
+          <option value="4">Grafico Linha (Tempo Real)</option>
+        </select>
+      </label>
+
+      <div class="row">
+        <label>Posicao X (0..127)<input type="number" id="wX" min="0" max="127"></label>
+        <label id="lblY">Posicao Y baseline (0..32)<input type="number" id="wY" min="0" max="32"></label>
+      </div>
+      <div class="bar">
+        <button class="sm" onclick="nudgeQuick(null,13)">Linha 1 (y=13)</button>
+        <button class="sm" onclick="nudgeQuick(null,30)">Linha 2 (y=30)</button>
+        <button class="sm" onclick="nudgeQuick(0,null)">x=0</button>
+        <button class="sm" onclick="nudgeQuick(60,null)">x=60</button>
+      </div>
+
+      <div id="textStyleFields" style="display:flex;flex-direction:column;gap:8px">
+        <div class="row">
+          <label>Fonte U8g2
+            <select id="wFont">
+              <optgroup label="Classicas (Texto + Num)">
+                <option value="0">5x7 (7px Tiny)</option>
+                <option value="1">6x10 (9px Pequena)</option>
+                <option value="2">helvB10 (10px Media)</option>
+                <option value="3">helvB12 (12px Grande)</option>
+                <option value="4">helvB14 (14px Gigante)</option>
+              </optgroup>
+              <optgroup label="Classicas XL (Numericas)">
+                <option value="5">helvB18 (18px Bold)</option>
+                <option value="6">helvB24 (24px Extra Bold)</option>
+              </optgroup>
+              <optgroup label="Motorsport / Clean (Logisoso &amp; FreeUniv)">
+                <option value="15">FreeUniv Reg 11 (11px Fina Texto+Num)</option>
+                <option value="16">FreeUniv Reg 14 (14px Fina Texto+Num)</option>
+                <option value="7">Logisoso 16 (16px Texto+Num)</option>
+                <option value="17">Logisoso 20 (20px Num)</option>
+                <option value="8">Logisoso 22 (22px Num)</option>
+                <option value="9">Logisoso 28 (28px Tela Cheia!)</option>
+              </optgroup>
+              <optgroup label="Digital / Retro / Tecnica">
+                <option value="10">FreeDoom 25 (25px Digital/Arcade)</option>
+                <option value="11">ProFont 22 (22px Tecnica Mono)</option>
+                <option value="12">Spleen 16x32 (32px Pixel Retro!)</option>
+              </optgroup>
+              <optgroup label="Esportiva / Impacto">
+                <option value="13">FreeUniv 20 (20px Esportiva)</option>
+                <option value="14">Oswald 26 (26px Ultra-Bold!)</option>
+              </optgroup>
+              <optgroup label="Polidas / OEM Modernas (Crox, Spleen, VCR)">
+                <option value="18">Crox 3H (12px Polida Texto+Num)</option>
+                <option value="19">Crox 4H (15px Polida Texto+Num)</option>
+                <option value="20">Crox 5H (18px Polida Num)</option>
+                <option value="21">Spleen 8x16 (16px Clean Texto+Num)</option>
+                <option value="22">Inconsolata 19 (19px Arredondada Num)</option>
+                <option value="23">VCR OSD (15px HUD Digital Num)</option>
+              </optgroup>
+            </select>
+          </label>
+          <label>Casas Decimais
+            <select id="wDec">
+              <option value="0">0 (inteiro)</option>
+              <option value="1">1 (0.0)</option>
+              <option value="2">2 (0.00)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="row">
+          <label id="lblPrefix">Prefixo / Label (max 7)<input type="text" id="wPrefix" maxlength="7"></label>
+          <label>Sufixo / Unidade (max 7)<input type="text" id="wSuffix" maxlength="7"></label>
+        </div>
+
+        <div class="checks">
+          <label><input type="checkbox" id="wPrefTop"> Prefixo no topo (y-6)</label>
+          <label><input type="checkbox" id="wSufTop"> Sufixo no topo (y-6)</label>
+        </div>
+      </div>
+
+      <div id="barStyleFields" style="display:none;flex-direction:column;gap:8px">
+        <div class="row">
+          <label>Largura (8..128 px)<input type="number" id="wBarW" min="8" max="128"></label>
+          <label>Altura (3..32 px)<input type="number" id="wBarH" min="3" max="32"></label>
+        </div>
+        <div class="row">
+          <label>Escala Minima<input type="number" id="wMinVal" step="0.1"></label>
+          <label>Escala Maxima<input type="number" id="wMaxVal" step="0.1"></label>
+        </div>
+        <div class="hint">Dica: se Min &lt; 0 e Max &gt; 0 (ex: MAP -0.8 a 1.5), a barra solida vira bipolar com centro no zero!</div>
+      </div>
+
+      <div class="row">
+        <label>Regra de Alerta
+          <select id="wWarnMode">
+            <option value="0">Desligado</option>
+            <option value="1">Acima de (&gt;)</option>
+            <option value="2">Abaixo de (&lt;)</option>
+          </select>
+        </label>
+        <label>Limiar do Alerta<input type="number" id="wWarnVal" step="0.1"></label>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="wBlink"> Piscar valor quando em alerta</label>
+      </div>
+
+      <div class="row" style="margin-top:4px">
+        <button id="btnDupW">Duplicar Widget</button>
+        <button id="btnDelW" class="danger">Remover Widget</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CONFIGURACOES GLOBAIS -->
+<div class="section">
+  <div class="section-title">Configuracao Global do Painel (Consumo, Alertas, OLED &amp; Deep Sleep)</div>
+  <div class="global-grid">
+    <label>Vazao Bicos (cc/min @ dP)<input id="gInjFlow" type="number" step="1" min="100" max="5000"></label>
+    <label>dP Referencia Bicos (bar)<input id="gInjDp" type="number" step="0.1" min="1" max="10"></label>
+    <label>Dead Time Bicos (ms)<input id="gInjDead" type="number" step="0.05" min="0" max="5"></label>
+    <label>Fator Calib. Velocidade<input id="gSpdCal" type="number" step="0.0005" min="0.5" max="1.5"></label>
+    <label>Alerta EGT Barra (C)<input id="gEgtWarn" type="number" step="10" min="300" max="1100"></label>
+    <label>Alerta Temp. Motor (C)<input id="gEngWarn" type="number" step="1" min="60" max="140"></label>
+    <label>Alerta Temp. Oleo (C)<input id="gOilWarn" type="number" step="1" min="80" max="160"></label>
+    <label>Pressao Min. Oleo (bar)<input id="gOilMin" type="number" step="0.1" min="0.2" max="5"></label>
+    <label>Contraste OLED (0..255)<input id="gContrast" type="number" step="5" min="0" max="255"></label>
+    <label>Deep Sleep sem CAN (s)<input id="gSleepSec" type="number" step="5" min="5" max="600"></label>
+  </div>
+</div>
+
+<!-- CONSOLE -->
+<div class="section">
+  <div class="section-title">Console de Comunicacao Wi-Fi</div>
+  <div id="log"></div>
+</div>
+
+<input id="fileImp" type="file" accept=".json" style="display:none">
+
+<script>
+// ============================================================
+// Catalogo Completo de Metricas (espelha MetricId em layout_config.h)
+// ============================================================
+const METRICS = [
+  // Motor & Performance (0..9)
+  { id: 0,  cat: "Motor",    name: "RPM",                 src: "0x602", defDec: 0, defP: "",    defS: "rpm",  defF: 4, defFl: 1 },
+  { id: 1,  cat: "Motor",    name: "MAP (Pressao Adm)",   src: "0x600", defDec: 2, defP: "",    defS: "bar",  defF: 3, defFl: 0 },
+  { id: 2,  cat: "Motor",    name: "TPS (Borboleta)",     src: "0x600", defDec: 0, defP: "tps", defS: "%",    defF: 3, defFl: 2 },
+  { id: 3,  cat: "Motor",    name: "Marcha (Gear)",       src: "0x601", defDec: 0, defP: "",    defS: "",     defF: 4, defFl: 0 },
+  { id: 4,  cat: "Motor",    name: "Sonda Lambda (O2)",   src: "0x602", defDec: 2, defP: "",    defS: "O2",   defF: 3, defFl: 0 },
+  { id: 5,  cat: "Motor",    name: "Avanco Ignicao",      src: "Seg",   defDec: 1, defP: "av",  defS: "o",    defF: 3, defFl: 2 },
+  { id: 6,  cat: "Motor",    name: "Velocidade (Roda TD)",src: "0x603", defDec: 0, defP: "",    defS: "km/h", defF: 4, defFl: 1 },
+  { id: 7,  cat: "Motor",    name: "Tensao Bateria",      src: "Seg",   defDec: 1, defP: "",    defS: "V",    defF: 4, defFl: 1 },
+  { id: 8,  cat: "Motor",    name: "Status 2-Step",       src: "Seg",   defDec: 0, defP: "2S:", defS: "",     defF: 1, defFl: 0 },
+  { id: 9,  cat: "Motor",    name: "Status Pit Limit",    src: "0x602", defDec: 0, defP: "PT:", defS: "",     defF: 1, defFl: 0 },
+
+  // Temperaturas (10..15)
+  { id: 10, cat: "Temps",    name: "Temp. Motor (Agua)",  src: "0x600", defDec: 0, defP: "et",  defS: "",     defF: 4, defFl: 2 },
+  { id: 11, cat: "Temps",    name: "Temp. Oleo",          src: "0x602", defDec: 0, defP: "ot",  defS: "",     defF: 4, defFl: 2 },
+  { id: 12, cat: "Temps",    name: "Temp. Ar (IAT)",      src: "0x600", defDec: 0, defP: "at",  defS: "",     defF: 3, defFl: 2 },
+  { id: 13, cat: "Temps",    name: "Temp. Combustivel",   src: "Seg",   defDec: 0, defP: "ft",  defS: "",     defF: 3, defFl: 2 },
+  { id: 14, cat: "Temps",    name: "Temp. Cambio",        src: "0x608", defDec: 0, defP: "ct",  defS: "",     defF: 3, defFl: 2 },
+  { id: 15, cat: "Temps",    name: "Temp. Intercooler",   src: "Exp",   defDec: 0, defP: "ic",  defS: "",     defF: 3, defFl: 2 },
+
+  // Pressoes (16..22)
+  { id: 16, cat: "Pressoes", name: "Pressao Oleo",        src: "0x601", defDec: 1, defP: "op",  defS: "",     defF: 4, defFl: 2 },
+  { id: 17, cat: "Pressoes", name: "Pressao Combustivel", src: "0x601", defDec: 1, defP: "fp",  defS: "",     defF: 4, defFl: 2 },
+  { id: 18, cat: "Pressoes", name: "Pressao Agua",        src: "0x601", defDec: 1, defP: "wp",  defS: "",     defF: 3, defFl: 2 },
+  { id: 19, cat: "Pressoes", name: "Pressao Dif. Comb.",  src: "Calc",  defDec: 1, defP: "dp",  defS: "",     defF: 3, defFl: 2 },
+  { id: 20, cat: "Pressoes", name: "Pressao Wastegate",   src: "Seg",   defDec: 2, defP: "wg",  defS: "",     defF: 3, defFl: 2 },
+  { id: 21, cat: "Pressoes", name: "Contra Pressao Esc.", src: "Exp",   defDec: 2, defP: "bp",  defS: "",     defF: 3, defFl: 2 },
+  { id: 22, cat: "Pressoes", name: "Pressao Freio",       src: "0x608", defDec: 1, defP: "bk",  defS: "",     defF: 3, defFl: 2 },
+
+  // Injecao & Combustivel (23..30)
+  { id: 23, cat: "Injecao",  name: "Tempo Injecao A",     src: "0x607", defDec: 1, defP: "inj", defS: "ms",   defF: 3, defFl: 2 },
+  { id: 24, cat: "Injecao",  name: "Tempo Injecao B",     src: "0x607", defDec: 1, defP: "inB", defS: "ms",   defF: 3, defFl: 2 },
+  { id: 25, cat: "Injecao",  name: "Duty Cycle A",        src: "Seg",   defDec: 1, defP: "dc",  defS: "%",    defF: 3, defFl: 2 },
+  { id: 26, cat: "Injecao",  name: "Correcao Lambda",     src: "0x607", defDec: 1, defP: "lc",  defS: "%",    defF: 3, defFl: 2 },
+  { id: 27, cat: "Injecao",  name: "% Etanol (Flex)",     src: "Seg",   defDec: 0, defP: "eth", defS: "%",    defF: 3, defFl: 2 },
+  { id: 28, cat: "Injecao",  name: "Consumo Auto (L/h|kmL)", src: "Calc", defDec: 1, defP: "",  defS: "",     defF: 4, defFl: 1 },
+  { id: 29, cat: "Injecao",  name: "Consumo Inst. (L/h)", src: "Calc",  defDec: 1, defP: "",    defS: "L/h",  defF: 3, defFl: 1 },
+  { id: 30, cat: "Injecao",  name: "Consumo Inst. (km/L)",src: "Calc",  defDec: 1, defP: "",    defS: "kml",  defF: 3, defFl: 1 },
+
+  // EGT (31..40)
+  { id: 31, cat: "EGT",      name: "EGT Cilindro 1",      src: "EGT-4", defDec: 0, defP: "1",   defS: "",     defF: 2, defFl: 0 },
+  { id: 32, cat: "EGT",      name: "EGT Cilindro 2",      src: "EGT-4", defDec: 0, defP: "2",   defS: "",     defF: 2, defFl: 0 },
+  { id: 33, cat: "EGT",      name: "EGT Cilindro 3",      src: "EGT-4", defDec: 0, defP: "3",   defS: "",     defF: 2, defFl: 0 },
+  { id: 34, cat: "EGT",      name: "EGT Cilindro 4",      src: "EGT-4", defDec: 0, defP: "4",   defS: "",     defF: 2, defFl: 0 },
+  { id: 35, cat: "EGT",      name: "EGT Cilindro 5",      src: "EGT-4", defDec: 0, defP: "5",   defS: "",     defF: 2, defFl: 0 },
+  { id: 36, cat: "EGT",      name: "EGT Cilindro 6",      src: "EGT-4", defDec: 0, defP: "6",   defS: "",     defF: 2, defFl: 0 },
+  { id: 37, cat: "EGT",      name: "EGT Cilindro 7",      src: "EGT-4", defDec: 0, defP: "7",   defS: "",     defF: 2, defFl: 0 },
+  { id: 38, cat: "EGT",      name: "EGT Cilindro 8",      src: "EGT-4", defDec: 0, defP: "8",   defS: "",     defF: 2, defFl: 0 },
+  { id: 39, cat: "EGT",      name: "EGT Maximo (1-6)",    src: "Calc",  defDec: 0, defP: "egM", defS: "C",    defF: 3, defFl: 2 },
+  { id: 40, cat: "EGT",      name: "EGT Delta (Max-Min)", src: "Calc",  defDec: 0, defP: "dEG", defS: "C",    defF: 3, defFl: 2 },
+
+  // Trip, Odometro & Texto (41..47)
+  { id: 41, cat: "Trip",     name: "Media Trip (km/L)",   src: "Trip",  defDec: 1, defP: "avg", defS: "",     defF: 4, defFl: 2 },
+  { id: 42, cat: "Trip",     name: "Combustivel Usado",   src: "Trip",  defDec: 1, defP: "usd", defS: "L",    defF: 3, defFl: 2 },
+  { id: 43, cat: "Trip",     name: "Distancia Trip (km)", src: "Trip",  defDec: 1, defP: "T:",  defS: "",     defF: 0, defFl: 0 },
+  { id: 44, cat: "Trip",     name: "Tempo Trip (H:MM)",   src: "Trip",  defDec: 0, defP: "",    defS: "",     defF: 0, defFl: 0 },
+  { id: 45, cat: "Trip",     name: "Odometro Total",      src: "NVS",   defDec: 0, defP: "",    defS: "km",   defF: 3, defFl: 0 },
+  { id: 46, cat: "Trip",     name: "Horimetro Motor",     src: "NVS",   defDec: 1, defP: "H:",  defS: "",     defF: 0, defFl: 0 },
+  { id: 47, cat: "Trip",     name: "Texto Livre",         src: "UI",    defDec: 0, defP: "E36", defS: "",     defF: 1, defFl: 0 }
+];
+
+// ============================================================
+// Motor U8g2 Pixel-Perfeito (18 fontes reais extraidas de u8g2_fonts.c)
+// Renderiza os glifos RLE exatos bit-a-bit identicos ao OLED SSD1305!
+// ============================================================
+const U8G2_FONTS_B64 = ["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"];
+
+const U8G2_FONTS = U8G2_FONTS_B64.map(b64 => {
+  const bin = atob(b64);
+  const b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  const s8 = v => (v < 128 ? v : v - 256);
+  const info = {
+    b,
+    bits0: b[2], bits1: b[3],
+    bitsW: b[4], bitsH: b[5],
+    bitsX: b[6], bitsY: b[7], bitsD: b[8],
+    ascentA: s8(b[13]),
+    glyphs: new Map()
+  };
+  let pos = 23;
+  while (pos + 1 < b.length) {
+    const enc = b[pos];
+    const jmp = b[pos + 1];
+    if (jmp === 0) break;
+    info.glyphs.set(enc, pos + 2);
+    pos += jmp;
+  }
+  return info;
+});
+
+function u8g2DrawGlyph(fnt, code, targetX, targetY, color, draw) {
+  const ptr0 = fnt.glyphs.get(code);
+  if (ptr0 === undefined) return 0;
+  const b = fnt.b;
+  let ptr = ptr0, bitPos = 0;
+
+  const getU = cnt => {
+    if (cnt === 0) return 0;
+    let val = b[ptr] >> bitPos;
+    let bp = bitPos + cnt;
+    if (bp >= 8) {
+      const s = 8 - bitPos;
+      ptr++;
+      val |= (b[ptr] || 0) << s;
+      bp -= 8;
+    }
+    bitPos = bp;
+    return val & ((1 << cnt) - 1);
+  };
+  const getS = cnt => {
+    if (cnt === 0) return 0;
+    return getU(cnt) - (1 << (cnt - 1));
+  };
+
+  const gw = getU(fnt.bitsW);
+  const gh = getU(fnt.bitsH);
+  const gx = getS(fnt.bitsX);
+  const gy = getS(fnt.bitsY);
+  const d  = getS(fnt.bitsD);
+
+  if (gw > 0 && gh > 0) {
+    const ox = targetX + gx;
+    const oy = targetY - (gh + gy);
+    let lx = 0, ly = 0;
+    if (draw) ctx.fillStyle = color;
+
+    const decodeLen = (len, fg) => {
+      let cnt = len;
+      while (true) {
+        const rem = gw - lx;
+        const cur = cnt < rem ? cnt : rem;
+        if (fg && draw && cur > 0) {
+          ctx.fillRect(ox + lx, oy + ly, cur, 1);
+        }
+        if (cnt < rem) break;
+        cnt -= rem;
+        lx = 0;
+        ly++;
+      }
+      lx += cnt;
+    };
+
+    let guard = 0;
+    while (ly < gh && guard++ < 4096) {
+      const a0 = getU(fnt.bits0);
+      const b1 = getU(fnt.bits1);
+      do {
+        decodeLen(a0, false);
+        decodeLen(b1, true);
+      } while (getU(1) !== 0 && ly < gh && guard++ < 4096);
+    }
+  }
+  return d;
+}
+
+function u8g2DrawStr(fontId, text, x, y, color, draw) {
+  const fnt = U8G2_FONTS[fontId] || U8G2_FONTS[1];
+  let cx = x;
+  for (let i = 0; i < text.length; i++) {
+    cx += u8g2DrawGlyph(fnt, text.charCodeAt(i), cx, y, color, draw);
+  }
+  return cx - x;
+}
+
+// Estado do Simulador
+const sim = {
+  rpm: 3450, map: 0.45, tps: 38.5, gear: 3, exhaustO2: 0.88, advance: 24.5,
+  speed: 92, battery: 13.9, twoStep: 0, pitLimit: 0,
+  engineTemp: 88, oilTemp: 96, airTemp: 34, fuelTemp: 38, transTemp: 74, icTemp: 41,
+  oilPress: 4.2, fuelPress: 4.6, waterPress: 1.1, wgPress: 0.65, backPress: 0.82, brakePress: 0.0,
+  injA: 8.4, injB: 0.0, dutyA: 24.1, lambdaCorr: 2.5, ethanol: 75,
+  lph: 14.2, kml: 6.5, avgKml: 5.8, fuelUsed: 18.4, tripDist: 106.7, tripSec: 4920,
+  odo: 278534, hours: 42.3,
+  egt: [520, 535, 528, 542, 550, 531, null, null]
+};
+
+const SIM_SLIDERS = [
+  { key: "rpm",        label: "RPM",        min: 0,    max: 7500, step: 50,   unit: "" },
+  { key: "map",        label: "MAP",        min: -0.9, max: 2.0,  step: 0.05, unit: "bar" },
+  { key: "exhaustO2",  label: "Lambda",     min: 0.65, max: 1.25, step: 0.01, unit: "" },
+  { key: "speed",      label: "Velocidade", min: 0,    max: 240,  step: 2,    unit: "km/h" },
+  { key: "engineTemp", label: "Temp Motor", min: 20,   max: 120,  step: 1,    unit: "C" },
+  { key: "oilTemp",    label: "Temp Oleo",  min: 20,   max: 145,  step: 1,    unit: "C" },
+  { key: "oilPress",   label: "Press Oleo", min: 0,    max: 7.0,  step: 0.1,  unit: "bar" },
+  { key: "ethanol",    label: "Etanol",     min: 0,    max: 100,  step: 1,    unit: "%" }
+];
+
+// ============================================================
+// Layout Padrao de Fabrica (identico ao firmware)
+// ============================================================
+function makeDefaultConfig() {
+  return {
+    version: 1,
+    global: {
+      injFlow: 840.0, injDp: 3.0, injDead: 1.0, spdCal: 0.9725,
+      egtWarn: 700, engWarn: 100, oilWarn: 130, oilMin: 1.0,
+      contrast: 255, sleepSec: 30
+    },
+    screens: [
+      { name: "Principal", statusBar: true, widgets: [
+        { m: 0,  x: 0,  y: 13, f: 4, d: 0, fl: 1, wm: 0, wv: 0,   p: "",    s: "rpm" },
+        { m: 3,  x: 97, y: 13, f: 4, d: 0, fl: 0, wm: 0, wv: 0,   p: "",    s: "" },
+        { m: 1,  x: 0,  y: 30, f: 3, d: 2, fl: 0, wm: 0, wv: 0,   p: "",    s: "bar" },
+        { m: 4,  x: 60, y: 30, f: 3, d: 2, fl: 0, wm: 0, wv: 0,   p: "",    s: "O2" }
+      ]},
+      { name: "Temperaturas", statusBar: true, widgets: [
+        { m: 10, x: 0,  y: 13, f: 4, d: 0, fl: 6, wm: 1, wv: 100, p: "et",  s: "" },
+        { m: 11, x: 60, y: 13, f: 4, d: 0, fl: 6, wm: 1, wv: 130, p: "ot",  s: "" },
+        { m: 12, x: 0,  y: 30, f: 3, d: 0, fl: 2, wm: 0, wv: 0,   p: "at",  s: "" },
+        { m: 13, x: 60, y: 30, f: 3, d: 0, fl: 2, wm: 0, wv: 0,   p: "ft",  s: "" }
+      ]},
+      { name: "EGT 1-6", statusBar: true, widgets: [
+        { m: 31, x: 0,  y: 12, f: 2, d: 0, fl: 0, wm: 0, wv: 0,   p: "1",   s: "" },
+        { m: 32, x: 38, y: 12, f: 2, d: 0, fl: 0, wm: 0, wv: 0,   p: "2",   s: "" },
+        { m: 33, x: 76, y: 12, f: 2, d: 0, fl: 0, wm: 0, wv: 0,   p: "3",   s: "" },
+        { m: 34, x: 0,  y: 28, f: 2, d: 0, fl: 0, wm: 0, wv: 0,   p: "4",   s: "" },
+        { m: 35, x: 38, y: 28, f: 2, d: 0, fl: 0, wm: 0, wv: 0,   p: "5",   s: "" },
+        { m: 36, x: 76, y: 28, f: 2, d: 0, fl: 0, wm: 0, wv: 0,   p: "6",   s: "" }
+      ]},
+      { name: "Consumo", statusBar: true, widgets: [
+        { m: 28, x: 0,  y: 13, f: 4, d: 1, fl: 1, wm: 0, wv: 0,   p: "",    s: "" },
+        { m: 41, x: 68, y: 13, f: 4, d: 1, fl: 2, wm: 0, wv: 0,   p: "avg", s: "" },
+        { m: 42, x: 0,  y: 30, f: 3, d: 1, fl: 2, wm: 0, wv: 0,   p: "usd", s: "L" },
+        { m: 23, x: 68, y: 30, f: 3, d: 1, fl: 2, wm: 0, wv: 0,   p: "inj", s: "ms" }
+      ]},
+      { name: "Pressoes", statusBar: true, widgets: [
+        { m: 16, x: 0,  y: 13, f: 4, d: 1, fl: 6, wm: 2, wv: 1.0, p: "op",  s: "" },
+        { m: 17, x: 60, y: 13, f: 4, d: 1, fl: 2, wm: 0, wv: 0,   p: "fp",  s: "" },
+        { m: 18, x: 0,  y: 30, f: 3, d: 1, fl: 2, wm: 0, wv: 0,   p: "wp",  s: "" }
+      ]},
+      { name: "Motor", statusBar: true, widgets: [
+        { m: 6,  x: 0,  y: 13, f: 4, d: 0, fl: 1, wm: 0, wv: 0,   p: "",    s: "km/h" },
+        { m: 7,  x: 68, y: 13, f: 4, d: 1, fl: 1, wm: 0, wv: 0,   p: "",    s: "V" },
+        { m: 5,  x: 0,  y: 30, f: 3, d: 1, fl: 2, wm: 0, wv: 0,   p: "av",  s: "o" },
+        { m: 27, x: 56, y: 30, f: 3, d: 0, fl: 2, wm: 0, wv: 0,   p: "eth", s: "%" }
+      ]},
+      { name: "Odometro", statusBar: true, widgets: [
+        { m: 45, x: 0,  y: 13, f: 3, d: 0, fl: 0, wm: 0, wv: 0,   p: "",    s: "km" },
+        { m: 43, x: 0,  y: 30, f: 0, d: 1, fl: 0, wm: 0, wv: 0,   p: "T:",  s: "" },
+        { m: 44, x: 52, y: 30, f: 0, d: 0, fl: 0, wm: 0, wv: 0,   p: "",    s: "" },
+        { m: 46, x: 90, y: 30, f: 0, d: 1, fl: 0, wm: 0, wv: 0,   p: "H:",  s: "" }
+      ]}
+    ]
+  };
+}
+
+let cfg = loadDraft() || makeDefaultConfig();
+let curScr = 0;
+let curWid = 0;
+let activeCat = "Todos";
+let connected = false;
+let widgetBoxes = []; // [{idx, x, y, w, h}] em coordenadas OLED 128x32
+let dragState = null;
+const simHistMap = new Map(); // chave "scr:wid" -> array de 0..1
+
+function defaultRangeForMetric(mid) {
+  if (mid === 0)  return [0, 7000];      // RPM
+  if (mid === 1)  return [-0.8, 1.5];    // MAP
+  if (mid === 2)  return [0, 100];       // TPS
+  if (mid === 4)  return [0.7, 1.1];     // Lambda
+  if (mid === 5)  return [0, 40];        // Avanco
+  if (mid === 6)  return [0, 240];       // Velocidade
+  if (mid === 7)  return [11.0, 15.0];   // Bateria
+  if (mid >= 10 && mid <= 15) return [40, 120]; // Temps
+  if (mid >= 16 && mid <= 22) return [0, 6.0];  // Pressoes
+  if (mid === 23 || mid === 24) return [0, 20]; // Inj
+  if (mid === 25 || mid === 27) return [0, 100];// Duty / Etanol
+  if (mid === 26) return [-20, 20];      // Lambda Corr
+  if (mid >= 31 && mid <= 39) return [200, 850];// EGT
+  if (mid === 40) return [0, 150];       // EGT Delta
+  return [0, 100];
+}
+
+const canvas = document.getElementById("oledCanvas");
+const ctx = canvas.getContext("2d");
+const logEl = document.getElementById("log");
+
+function addLog(msg) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  logEl.textContent += `[${ts}] ${msg}\n`;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function saveDraft() {
+  try { localStorage.setItem("e36_dash_draft_v1", JSON.stringify(cfg)); } catch (e) {}
+}
+function loadDraft() {
+  try {
+    const raw = localStorage.getItem("e36_dash_draft_v1");
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (obj && Array.isArray(obj.screens) && obj.screens.length > 0) return obj;
+  } catch (e) {}
+  return null;
+}
+
+function getBaseUrl() {
+  const ip = document.getElementById("espIp").value.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  localStorage.setItem("e36_dash_ip", ip);
+  return `http://${ip}`;
+}
+
+function setConnected(ok, infoText) {
+  connected = ok;
+  const st = document.getElementById("stWifi");
+  st.className = ok ? "pill ok" : "pill warn";
+  st.textContent = infoText || (ok ? "Wi-Fi: Conectado" : "Wi-Fi: Offline (Editando local)");
+  ["btnRead", "btnPreview", "btnSave", "btnReboot", "btnPrevOff"].forEach(id => {
+    document.getElementById(id).disabled = !ok;
+  });
+}
+
+// ============================================================
+// Formatacao de Metricas (espelha display_manager.cpp)
+// ============================================================
+function formatSimMetric(w) {
+  const d = w.d || 0;
+  let val = "--", num = 0, hasNum = true, autoSuf = "";
+  const f = v => Number(v).toFixed(d);
+  switch (w.m) {
+    case 0:  num = sim.rpm; val = String(Math.round(num)); break;
+    case 1:  num = sim.map; val = f(num); break;
+    case 2:  num = sim.tps; val = f(num); break;
+    case 3:  hasNum = false; val = sim.gear === 0 ? "N" : (sim.gear < 0 ? "R" : String(sim.gear)); break;
+    case 4:  num = sim.exhaustO2; val = f(num); break;
+    case 5:  num = sim.advance; val = f(num); break;
+    case 6:  num = sim.speed; val = f(num); break;
+    case 7:  num = sim.battery; val = f(num); break;
+    case 8:  num = sim.twoStep; val = sim.twoStep ? "ON" : "OFF"; break;
+    case 9:  num = sim.pitLimit; val = sim.pitLimit ? "ON" : "OFF"; break;
+    case 10: num = sim.engineTemp; val = f(num); break;
+    case 11: num = sim.oilTemp; val = f(num); break;
+    case 12: num = sim.airTemp; val = f(num); break;
+    case 13: num = sim.fuelTemp; val = f(num); break;
+    case 14: num = sim.transTemp; val = f(num); break;
+    case 15: num = sim.icTemp; val = f(num); break;
+    case 16: num = sim.oilPress; val = f(num); break;
+    case 17: num = sim.fuelPress; val = f(num); break;
+    case 18: num = sim.waterPress; val = f(num); break;
+    case 19: num = sim.fuelPress - sim.map; val = f(num); break;
+    case 20: num = sim.wgPress; val = f(num); break;
+    case 21: num = sim.backPress; val = f(num); break;
+    case 22: num = sim.brakePress; val = f(num); break;
+    case 23: num = sim.injA; val = f(num); break;
+    case 24: num = sim.injB; val = f(num); break;
+    case 25: num = sim.dutyA; val = f(num); break;
+    case 26: num = sim.lambdaCorr; val = f(num); break;
+    case 27: num = sim.ethanol; val = f(num); break;
+    case 28:
+      if (sim.speed >= 1 && sim.kml > 0.1) { num = sim.kml; autoSuf = "kml"; }
+      else { num = sim.lph; autoSuf = "L/h"; }
+      val = f(num);
+      break;
+    case 29: num = sim.lph; val = f(num); break;
+    case 30: num = sim.kml; val = sim.kml > 0.1 ? f(num) : "--"; break;
+    case 31: case 32: case 33: case 34: case 35: case 36: case 37: case 38: {
+      const v = sim.egt[w.m - 31];
+      if (v == null) { hasNum = false; val = "--"; }
+      else { num = v; val = f(num); }
+      break;
+    }
+    case 39: {
+      const arr = sim.egt.slice(0, 6).filter(v => v != null);
+      if (!arr.length) { hasNum = false; val = "--"; }
+      else { num = Math.max(...arr); val = f(num); }
+      break;
+    }
+    case 40: {
+      const arr = sim.egt.slice(0, 6).filter(v => v != null);
+      if (arr.length < 2) { hasNum = false; val = "--"; }
+      else { num = Math.max(...arr) - Math.min(...arr); val = f(num); }
+      break;
+    }
+    case 41: num = sim.avgKml; val = num > 0.1 ? f(num) : "--"; break;
+    case 42: num = sim.fuelUsed; val = f(num); break;
+    case 43: num = sim.tripDist; val = f(num); break;
+    case 44:
+      hasNum = false;
+      val = `${Math.floor(sim.tripSec / 3600)}:${String(Math.floor((sim.tripSec % 3600) / 60)).padStart(2, "0")}`;
+      break;
+    case 45: num = sim.odo; val = f(num); break;
+    case 46: num = sim.hours; val = f(num); break;
+    case 47: hasNum = false; val = w.p || "TEXTO"; break;
+  }
+  return { val, num, hasNum, autoSuf };
+}
+
+// ============================================================
+// Renderizacao do Canvas OLED 128x32
+// ============================================================
+function renderOLED() {
+  const z = Number(document.getElementById("selZoom").value);
+  const color = document.getElementById("selColor").value;
+  const showGrid = document.getElementById("chkGrid").checked;
+
+  if (canvas.width !== 128 * z || canvas.height !== 32 * z) {
+    canvas.width = 128 * z;
+    canvas.height = 32 * z;
+  }
+
+  ctx.fillStyle = "#040608";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Grade de pixels
+  if (showGrid) {
+    ctx.strokeStyle = "rgba(148,163,184,0.08)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= 128; x += 4) {
+      ctx.beginPath(); ctx.moveTo(x * z + 0.5, 0); ctx.lineTo(x * z + 0.5, 32 * z); ctx.stroke();
+    }
+    for (let y = 0; y <= 32; y += 4) {
+      ctx.beginPath(); ctx.moveTo(0, y * z + 0.5); ctx.lineTo(128 * z, y * z + 0.5); ctx.stroke();
+    }
+  }
+
+  const sc = cfg.screens[curScr];
+  if (!sc) return;
+
+  // Area reservada da Status Bar (x=114..127)
+  if (sc.statusBar) {
+    ctx.strokeStyle = "rgba(59,130,246,0.35)";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(114 * z, 0); ctx.lineTo(114 * z, 32 * z); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Desenha dots + icones simulados
+    const total = cfg.screens.length + 1;
+    const sp = total <= 6 ? 5 : 4;
+    const startY = Math.max(1, Math.floor((32 - ((total - 1) * sp + 2)) / 2));
+    ctx.fillStyle = color;
+    for (let i = 0; i < total; i++) {
+      const dy = startY + i * sp;
+      if (dy > 30) break;
+      if (i === curScr) ctx.fillRect(126 * z, dy * z, 2 * z, 2 * z);
+      else ctx.fillRect(126 * z, dy * z, z, z);
+    }
+    ctx.save();
+    ctx.scale(z, z);
+    u8g2DrawStr(0, "B", 118, 7, color, true);
+    if (sim.twoStep) u8g2DrawStr(0, "2S", 115, 15, color, true);
+    const egtMax = Math.max(...sim.egt.slice(0, 6).filter(v => v != null));
+    if (egtMax >= cfg.global.egtWarn && Math.floor(Date.now() / 200) % 2 === 0) {
+      u8g2DrawStr(0, "!!", 115, 31, color, true);
+    }
+    ctx.restore();
+  }
+
+  // Widgets
+  widgetBoxes = [];
+  const blinkPhase = Math.floor(Date.now() / 250) % 2 === 1;
+
+  ctx.save();
+  ctx.scale(z, z);
+
+  sc.widgets.forEach((w, idx) => {
+    const info = formatSimMetric(w);
+    const inWarn = info.hasNum && ((w.wm === 1 && info.num > w.wv) || (w.wm === 2 && info.num < w.wv));
+    const hideVal = inWarn && (w.fl & 4) && blinkPhase;
+    const style = w.st || 0;
+
+    // ---- BARRINHA / HISTOGRAMA ----
+    if (style > 0) {
+      const bx = Math.max(0, w.x);
+      const by = Math.max(0, w.y);
+      const bw = Math.min(128 - bx, Math.max(8, w.bw || 60));
+      const bh = Math.min(32 - by, Math.max(3, w.bh || 6));
+      const mn = (w.mn != null) ? w.mn : 0;
+      const mx = (w.mx != null && w.mx > mn) ? w.mx : 100;
+      const span = mx - mn;
+      let frac = info.hasNum ? (info.num - mn) / span : 0;
+      frac = Math.max(0, Math.min(1, frac));
+      const fg = inWarn ? "#fb7185" : color;
+
+      if (style === 1) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+        const iw = bw - 2, ih = bh - 2;
+        if (!hideVal && iw > 0 && ih > 0) {
+          ctx.fillStyle = fg;
+          if (mn < 0 && mx > 0) {
+            const zx = bx + 1 + Math.round(((0 - mn) / span) * iw);
+            const vx = bx + 1 + Math.round(frac * iw);
+            ctx.fillRect(zx, by, 1, bh);
+            if (vx > zx) ctx.fillRect(zx, by + 1, vx - zx, ih);
+            else if (vx < zx) ctx.fillRect(vx, by + 1, zx - vx, ih);
+          } else {
+            const fw = Math.round(frac * iw);
+            if (fw > 0) ctx.fillRect(bx + 1, by + 1, fw, ih);
+          }
+        }
+      } else if (style === 2) {
+        const segW = bw >= 32 ? 3 : 2;
+        const step = segW + 1;
+        const totalSegs = Math.max(2, Math.floor((bw + 1) / step));
+        const litSegs = hideVal ? 0 : Math.round(frac * totalSegs);
+        for (let s = 0; s < totalSegs; s++) {
+          const sx = bx + s * step;
+          if (s < litSegs) {
+            ctx.fillStyle = fg;
+            ctx.fillRect(sx, by, segW, bh);
+          } else {
+            ctx.fillStyle = color;
+            ctx.fillRect(sx, by + bh - 1, segW, 1);
+          }
+        }
+      } else if (style === 3 || style === 4) {
+        const key = `${curScr}:${idx}`;
+        let arr = simHistMap.get(key);
+        if (!arr) {
+          arr = Array.from({length: 48}, (_, k) => Math.max(0.05, Math.min(0.95, frac * (0.65 + 0.35 * Math.sin(k * 0.25)))));
+          simHistMap.set(key, arr);
+        }
+        ctx.fillStyle = color;
+        ctx.fillRect(bx, by + bh - 1, bw, 1);
+        ctx.fillRect(bx, by, 1, bh);
+        if (!hideVal) {
+          const cols = Math.min(bw - 2, arr.length);
+          if (style === 3) {
+            ctx.fillStyle = fg;
+            for (let i = 0; i < cols; i++) {
+              const v = arr[arr.length - 1 - i];
+              const barPx = Math.round(v * (bh - 2));
+              if (barPx > 0) ctx.fillRect(bx + bw - 1 - i, by + bh - 1 - barPx, 1, barPx);
+            }
+          } else {
+            ctx.strokeStyle = fg;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let i = 0; i < cols; i++) {
+              const v = arr[arr.length - 1 - i];
+              const px = bx + bw - 1 - i + 0.5;
+              const py = by + bh - 2 - Math.round(v * (bh - 2)) + 0.5;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+            if (cols > 0) {
+              const v0 = arr[arr.length - 1];
+              const y0 = by + bh - 2 - Math.round(v0 * (bh - 2));
+              ctx.fillStyle = fg;
+              ctx.fillRect(bx + bw - 2, y0 - 1, 2, 2);
+            }
+          }
+        }
+      }
+
+      const box = { idx, x: bx, y: by, w: bw, h: bh };
+      widgetBoxes.push(box);
+      if (idx === curWid) {
+        ctx.strokeStyle = "#3b82f6";
+        ctx.lineWidth = 1 / z * 1.6;
+        ctx.strokeRect(box.x - 0.5, box.y - 0.5, box.w + 1, box.h + 1);
+      }
+      return;
+    }
+
+    // ---- TEXTO NORMAL (100% U8g2 Pixel-Perfeito!) ----
+    const isNumOnly = [5,6,8,9,10,11,12,13,14,17,20,22,23].includes(w.f);
+    const activeFontId = (isNumOnly && /[A-Za-z]/.test(info.val)) ? 7 : w.f;
+    const fntObj = U8G2_FONTS[activeFontId] || U8G2_FONTS[1];
+
+    let curX = w.x;
+    let minY = w.y - Math.max(6, fntObj.ascentA);
+
+    // Prefixo (u8g2_font_5x7_tr = ID 0)
+    if (w.m !== 47 && w.p) {
+      const py = (w.fl & 2) ? Math.max(6, w.y - 6) : w.y;
+      minY = Math.min(minY, py - 6);
+      curX += u8g2DrawStr(0, w.p, curX, py, color, true) + 2;
+    }
+
+    // Valor principal
+    const valColor = inWarn ? "#fb7185" : color;
+    const valW = u8g2DrawStr(activeFontId, info.val, curX, w.y, valColor, !hideVal);
+    curX += valW + 1;
+
+    // Sufixo (u8g2_font_5x7_tr = ID 0)
+    const suf = w.s || info.autoSuf;
+    if (suf) {
+      const sy = (w.fl & 1) ? Math.max(6, w.y - 6) : w.y;
+      minY = Math.min(minY, sy - 6);
+      curX += u8g2DrawStr(0, suf, curX, sy, color, true);
+    }
+
+    const box = {
+      idx,
+      x: Math.max(0, w.x - 1),
+      y: Math.max(0, minY),
+      w: Math.max(10, curX - w.x + 2),
+      h: Math.max(8, w.y - minY + 2)
+    };
+    widgetBoxes.push(box);
+
+    // Caixa de selecao
+    if (idx === curWid) {
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 1 / z * 1.6;
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+    }
+  });
+
+  ctx.restore();
+}
+
+// ============================================================
+// UI Builders & Sync
+// ============================================================
+function renderScreens() {
+  const el = document.getElementById("screenList");
+  document.getElementById("scrCount").textContent = cfg.screens.length;
+  el.innerHTML = cfg.screens.map((s, i) => `
+    <div class="screen-item ${i === curScr ? "active" : ""}" onclick="selectScreen(${i})">
+      <span class="screen-idx">#${i}</span>
+      <span class="screen-name">${escHtml(s.name || "Tela " + i)}</span>
+      <span class="screen-cnt">${s.widgets.length}w</span>
+    </div>
+  `).join("") + `
+    <div class="screen-item fixed" title="Sempre mantida como ultima tela para garantir acesso ao Wi-Fi/OTA">
+      <span class="screen-idx">#${cfg.screens.length}</span>
+      <span class="screen-name">OTA / Config Wi-Fi (Fixa)</span>
+      <span class="screen-cnt">SYS</span>
+    </div>
+  `;
+
+  const sc = cfg.screens[curScr];
+  document.getElementById("scrName").value = sc ? sc.name : "";
+  document.getElementById("scrStatusBar").checked = sc ? !!sc.statusBar : true;
+  document.getElementById("btnAddScr").disabled = cfg.screens.length >= 8;
+  document.getElementById("btnDupScr").disabled = cfg.screens.length >= 8;
+  document.getElementById("btnDelScr").disabled = cfg.screens.length <= 1;
+}
+
+function renderWidgetInspector() {
+  const sc = cfg.screens[curScr];
+  if (!sc) return;
+  document.getElementById("widCount").textContent = sc.widgets.length;
+
+  const chips = document.getElementById("widgetChips");
+  chips.innerHTML = sc.widgets.map((w, i) => {
+    const m = METRICS.find(x => x.id === w.m);
+    const label = w.m === 47 ? `"${w.p}"` : (m ? m.name.split(" ")[0] : `M${w.m}`);
+    return `<span class="wchip ${i === curWid ? "active" : ""}" onclick="selectWidget(${i})">${i + 1}. ${escHtml(label)}</span>`;
+  }).join("");
+
+  const w = sc.widgets[curWid];
+  const ed = document.getElementById("widgetEditor");
+  const none = document.getElementById("noWidgetMsg");
+  if (!w) {
+    ed.style.display = "none";
+    none.style.display = "block";
+    return;
+  }
+  ed.style.display = "flex";
+  none.style.display = "none";
+
+  const style = w.st || 0;
+  document.getElementById("wMetric").value   = w.m;
+  document.getElementById("wStyle").value    = style;
+  document.getElementById("wX").value        = w.x;
+  document.getElementById("wY").value        = w.y;
+  document.getElementById("wFont").value     = w.f;
+  document.getElementById("wDec").value      = w.d;
+  document.getElementById("wPrefix").value   = w.p || "";
+  document.getElementById("wSuffix").value   = w.s || "";
+  document.getElementById("wPrefTop").checked = !!(w.fl & 2);
+  document.getElementById("wSufTop").checked  = !!(w.fl & 1);
+  document.getElementById("wBarW").value      = w.bw || 60;
+  document.getElementById("wBarH").value      = w.bh || 6;
+  document.getElementById("wMinVal").value    = w.mn ?? 0;
+  document.getElementById("wMaxVal").value    = w.mx ?? 100;
+  document.getElementById("wWarnMode").value  = w.wm || 0;
+  document.getElementById("wWarnVal").value   = w.wv ?? 0;
+  document.getElementById("wBlink").checked   = !!(w.fl & 4);
+  document.getElementById("textStyleFields").style.display = style === 0 ? "flex" : "none";
+  document.getElementById("barStyleFields").style.display  = style > 0 ? "flex" : "none";
+  document.getElementById("lblY").childNodes[0].textContent =
+    style > 0 ? "Posicao Y topo (0..29)" : "Posicao Y baseline (0..32)";
+  document.getElementById("lblPrefix").childNodes[0].textContent =
+    w.m === 47 ? "Texto a exibir (max 7)" : "Prefixo / Label (max 7)";
+  document.getElementById("btnDupW").disabled = sc.widgets.length >= 8;
+}
+
+function renderCatalog() {
+  const cats = ["Todos", "Motor", "Temps", "Pressoes", "Injecao", "EGT", "Trip"];
+  document.getElementById("catTabs").innerHTML = cats.map(c =>
+    `<span class="cat-tab ${c === activeCat ? "active" : ""}" onclick="setCat('${c}')">${c}</span>`
+  ).join("");
+
+  const q = document.getElementById("catSearch").value.trim().toLowerCase();
+  const list = METRICS.filter(m =>
+    (activeCat === "Todos" || m.cat === activeCat) &&
+    (!q || m.name.toLowerCase().includes(q) || m.src.toLowerCase().includes(q))
+  );
+
+  document.getElementById("catalogList").innerHTML = list.map(m => `
+    <div class="metric-item" draggable="true" ondragstart="onMetricDragStart(event, ${m.id})" onclick="addMetricToScreen(${m.id})">
+      <span>${escHtml(m.name)}</span>
+      <span class="metric-src">${m.src}</span>
+    </div>
+  `).join("");
+}
+
+function renderGlobalInputs() {
+  const g = cfg.global;
+  document.getElementById("gInjFlow").value  = g.injFlow;
+  document.getElementById("gInjDp").value    = g.injDp;
+  document.getElementById("gInjDead").value  = g.injDead;
+  document.getElementById("gSpdCal").value   = g.spdCal;
+  document.getElementById("gEgtWarn").value  = g.egtWarn;
+  document.getElementById("gEngWarn").value  = g.engWarn;
+  document.getElementById("gOilWarn").value  = g.oilWarn;
+  document.getElementById("gOilMin").value   = g.oilMin;
+  document.getElementById("gContrast").value = g.contrast;
+  document.getElementById("gSleepSec").value = g.sleepSec;
+}
+
+function readGlobalInputs() {
+  cfg.global = {
+    injFlow:  parseFloat(document.getElementById("gInjFlow").value) || 840,
+    injDp:    parseFloat(document.getElementById("gInjDp").value) || 3.0,
+    injDead:  parseFloat(document.getElementById("gInjDead").value) || 1.0,
+    spdCal:   parseFloat(document.getElementById("gSpdCal").value) || 0.9725,
+    egtWarn:  parseFloat(document.getElementById("gEgtWarn").value) || 700,
+    engWarn:  parseFloat(document.getElementById("gEngWarn").value) || 100,
+    oilWarn:  parseFloat(document.getElementById("gOilWarn").value) || 130,
+    oilMin:   parseFloat(document.getElementById("gOilMin").value) || 1.0,
+    contrast: parseInt(document.getElementById("gContrast").value) || 255,
+    sleepSec: parseInt(document.getElementById("gSleepSec").value) || 30
+  };
+  saveDraft();
+}
+
+function buildSimSliders() {
+  const el = document.getElementById("simSliders");
+  el.innerHTML = SIM_SLIDERS.map(s => `
+    <div class="sim-item">
+      <span>${s.label} <b id="simv_${s.key}">${sim[s.key]} ${s.unit}</b></span>
+      <input type="range" id="simr_${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${sim[s.key]}"
+             oninput="onSimChange('${s.key}', this.value, '${s.unit}')">
+    </div>
+  `).join("");
+}
+
+function onSimChange(key, val, unit) {
+  sim[key] = parseFloat(val);
+  document.getElementById(`simv_${key}`).textContent = `${sim[key]} ${unit}`;
+  if (key === "rpm" || key === "speed") {
+    sim.lph = Math.max(1.2, +(sim.rpm * 0.0042).toFixed(1));
+    sim.kml = sim.speed >= 1 ? Math.min(25, +(sim.speed / sim.lph).toFixed(1)) : 0;
+  }
+  renderOLED();
+}
+
+function applySimPreset(mode) {
+  if (mode === "idle") {
+    Object.assign(sim, { rpm: 920, map: -0.62, exhaustO2: 0.98, speed: 0, engineTemp: 86, oilTemp: 88, oilPress: 2.1, ethanol: 75, twoStep: 0, lph: 2.4, kml: 0, gear: 0, egt: [360,372,368,375,380,365,null,null] });
+  } else if (mode === "cruise") {
+    Object.assign(sim, { rpm: 2800, map: -0.25, exhaustO2: 1.00, speed: 100, engineTemp: 88, oilTemp: 95, oilPress: 4.1, ethanol: 75, twoStep: 0, lph: 11.8, kml: 8.5, gear: 5, egt: [540,552,548,555,560,545,null,null] });
+  } else if (mode === "wot") {
+    Object.assign(sim, { rpm: 6450, map: 1.35, exhaustO2: 0.78, speed: 178, engineTemp: 92, oilTemp: 108, oilPress: 5.4, ethanol: 75, twoStep: 0, lph: 58.0, kml: 3.1, gear: 4, egt: [680,695,690,715,720,698,null,null] });
+  } else if (mode === "alert") {
+    Object.assign(sim, { rpm: 4200, map: 0.80, exhaustO2: 1.08, speed: 120, engineTemp: 106, oilTemp: 134, oilPress: 0.7, ethanol: 75, twoStep: 1, lph: 28.0, kml: 4.3, gear: 3, egt: [740,760,755,780,795,765,null,null] });
+  }
+  SIM_SLIDERS.forEach(s => {
+    const r = document.getElementById(`simr_${s.key}`);
+    const v = document.getElementById(`simv_${s.key}`);
+    if (r) r.value = sim[s.key];
+    if (v) v.textContent = `${sim[s.key]} ${s.unit}`;
+  });
+  renderOLED();
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// ============================================================
+// Acoes de Edicao
+// ============================================================
+function selectScreen(idx) {
+  curScr = Math.max(0, Math.min(idx, cfg.screens.length - 1));
+  curWid = cfg.screens[curScr].widgets.length > 0 ? 0 : -1;
+  renderScreens();
+  renderWidgetInspector();
+  renderOLED();
+}
+
+function selectWidget(idx) {
+  curWid = idx;
+  renderWidgetInspector();
+  renderOLED();
+}
+
+function setCat(c) {
+  activeCat = c;
+  renderCatalog();
+}
+
+function addMetricToScreen(metricId, dropX, dropY) {
+  const sc = cfg.screens[curScr];
+  if (sc.widgets.length >= 8) {
+    addLog("Limite de 8 widgets por tela atingido.");
+    return;
+  }
+  const m = METRICS.find(x => x.id === metricId) || METRICS[0];
+  let x = dropX, y = dropY;
+  if (x == null || y == null) {
+    const n = sc.widgets.length;
+    x = (n % 2 === 0) ? 0 : 60;
+    y = (n < 2) ? 13 : 30;
+  }
+  sc.widgets.push({
+    m: m.id, x: Math.round(x), y: Math.round(y),
+    f: m.defF, d: m.defDec, fl: m.defFl,
+    wm: 0, wv: 0, p: m.defP, s: m.defS
+  });
+  curWid = sc.widgets.length - 1;
+  saveDraft();
+  renderScreens();
+  renderWidgetInspector();
+  renderOLED();
+}
+
+function onMetricDragStart(ev, metricId) {
+  ev.dataTransfer.setData("text/plain", String(metricId));
+}
+
+function nudgeQuick(nx, ny) {
+  const w = cfg.screens[curScr]?.widgets[curWid];
+  if (!w) return;
+  if (nx !== null) w.x = nx;
+  if (ny !== null) w.y = ny;
+  saveDraft();
+  renderWidgetInspector();
+  renderOLED();
+}
+
+function bindEditorEvents() {
+  document.getElementById("bulkFont").innerHTML = document.getElementById("wFont").innerHTML;
+  document.getElementById("btnBulkScr").onclick = () => {
+    const fId = parseInt(document.getElementById("bulkFont").value) || 0;
+    const sc = cfg.screens[curScr];
+    if (!sc) return;
+    let n = 0;
+    sc.widgets.forEach(w => { if ((w.st || 0) === 0) { w.f = fId; n++; } });
+    saveDraft(); renderWidgetInspector(); renderOLED();
+    addLog(`Fonte aplicada em ${n} widget(s) da tela "${sc.name}".`);
+  };
+  document.getElementById("btnBulkAll").onclick = () => {
+    const fId = parseInt(document.getElementById("bulkFont").value) || 0;
+    let n = 0;
+    cfg.screens.forEach(sc => sc.widgets.forEach(w => { if ((w.st || 0) === 0) { w.f = fId; n++; } }));
+    saveDraft(); renderWidgetInspector(); renderOLED();
+    addLog(`Fonte aplicada em ${n} widget(s) de todas as ${cfg.screens.length} telas.`);
+  };
+
+  const wSel = document.getElementById("wMetric");
+  wSel.innerHTML = METRICS.map(m => `<option value="${m.id}">[${m.cat}] ${m.name} (${m.src})</option>`).join("");
+
+  const updateCurW = (ev) => {
+    const w = cfg.screens[curScr]?.widgets[curWid];
+    if (!w) return;
+    const prevStyle = w.st || 0;
+    const newStyle  = parseInt(document.getElementById("wStyle").value) || 0;
+    w.m  = parseInt(document.getElementById("wMetric").value) || 0;
+    w.st = newStyle;
+    w.x  = Math.max(0, Math.min(127, parseInt(document.getElementById("wX").value) || 0));
+    w.y  = Math.max(0, Math.min(32, parseInt(document.getElementById("wY").value) || 0));
+    w.f  = parseInt(document.getElementById("wFont").value) || 0;
+    w.d  = parseInt(document.getElementById("wDec").value) || 0;
+    w.p  = document.getElementById("wPrefix").value.replace(/\|/g, "").slice(0, 7);
+    w.s  = document.getElementById("wSuffix").value.replace(/\|/g, "").slice(0, 7);
+    w.fl = (document.getElementById("wSufTop").checked ? 1 : 0) |
+           (document.getElementById("wPrefTop").checked ? 2 : 0) |
+           (document.getElementById("wBlink").checked ? 4 : 0);
+    w.wm = parseInt(document.getElementById("wWarnMode").value) || 0;
+    w.wv = parseFloat(document.getElementById("wWarnVal").value) || 0;
+
+    if (ev && ev.target && ev.target.id === "wStyle" && prevStyle === 0 && newStyle > 0) {
+      const [mn, mx] = defaultRangeForMetric(w.m);
+      w.bw = w.bw || 110;
+      w.bh = (newStyle === 3 || newStyle === 4) ? 14 : 6;
+      w.mn = mn;
+      w.mx = mx;
+      if (w.y > 24) w.y = 24;
+    } else {
+      w.bw = Math.max(8, Math.min(128, parseInt(document.getElementById("wBarW").value) || 60));
+      w.bh = Math.max(3, Math.min(32,  parseInt(document.getElementById("wBarH").value) || 6));
+      w.mn = parseFloat(document.getElementById("wMinVal").value);
+      w.mx = parseFloat(document.getElementById("wMaxVal").value);
+      if (isNaN(w.mn)) w.mn = 0;
+      if (isNaN(w.mx)) w.mx = 100;
+    }
+    saveDraft();
+    renderWidgetInspector();
+    renderOLED();
+  };
+
+  ["wMetric","wStyle","wX","wY","wFont","wDec","wPrefix","wSuffix","wPrefTop","wSufTop","wBarW","wBarH","wMinVal","wMaxVal","wWarnMode","wWarnVal","wBlink"]
+    .forEach(id => document.getElementById(id).addEventListener("input", updateCurW));
+
+  document.getElementById("scrName").addEventListener("input", e => {
+    cfg.screens[curScr].name = e.target.value.replace(/\|/g, "").slice(0, 15);
+    saveDraft();
+    renderScreens();
+  });
+  document.getElementById("scrStatusBar").addEventListener("change", e => {
+    cfg.screens[curScr].statusBar = e.target.checked;
+    saveDraft();
+    renderOLED();
+  });
+
+  document.getElementById("btnAddScr").onclick = () => {
+    if (cfg.screens.length >= 8) return;
+    cfg.screens.push({ name: `Tela ${cfg.screens.length + 1}`, statusBar: true, widgets: [] });
+    selectScreen(cfg.screens.length - 1);
+    saveDraft();
+  };
+  document.getElementById("btnDupScr").onclick = () => {
+    if (cfg.screens.length >= 8) return;
+    const copy = JSON.parse(JSON.stringify(cfg.screens[curScr]));
+    copy.name = (copy.name + " 2").slice(0, 15);
+    cfg.screens.splice(curScr + 1, 0, copy);
+    selectScreen(curScr + 1);
+    saveDraft();
+  };
+  document.getElementById("btnDelScr").onclick = () => {
+    if (cfg.screens.length <= 1) return;
+    cfg.screens.splice(curScr, 1);
+    selectScreen(Math.max(0, curScr - 1));
+    saveDraft();
+  };
+  document.getElementById("btnScrUp").onclick = () => {
+    if (curScr <= 0) return;
+    [cfg.screens[curScr - 1], cfg.screens[curScr]] = [cfg.screens[curScr], cfg.screens[curScr - 1]];
+    selectScreen(curScr - 1);
+    saveDraft();
+  };
+  document.getElementById("btnScrDn").onclick = () => {
+    if (curScr >= cfg.screens.length - 1) return;
+    [cfg.screens[curScr + 1], cfg.screens[curScr]] = [cfg.screens[curScr], cfg.screens[curScr + 1]];
+    selectScreen(curScr + 1);
+    saveDraft();
+  };
+
+  document.getElementById("btnDupW").onclick = () => {
+    const sc = cfg.screens[curScr];
+    if (!sc || curWid < 0 || sc.widgets.length >= 8) return;
+    const cp = JSON.parse(JSON.stringify(sc.widgets[curWid]));
+    cp.x = Math.min(110, cp.x + 8);
+    sc.widgets.push(cp);
+    curWid = sc.widgets.length - 1;
+    saveDraft();
+    renderScreens();
+    renderWidgetInspector();
+    renderOLED();
+  };
+  document.getElementById("btnDelW").onclick = () => {
+    const sc = cfg.screens[curScr];
+    if (!sc || curWid < 0) return;
+    sc.widgets.splice(curWid, 1);
+    curWid = Math.min(curWid, sc.widgets.length - 1);
+    saveDraft();
+    renderScreens();
+    renderWidgetInspector();
+    renderOLED();
+  };
+
+  document.getElementById("catSearch").addEventListener("input", renderCatalog);
+  ["selZoom","selColor","chkGrid"].forEach(id => document.getElementById(id).addEventListener("change", renderOLED));
+  ["gInjFlow","gInjDp","gInjDead","gSpdCal","gEgtWarn","gEngWarn","gOilWarn","gOilMin","gContrast","gSleepSec"]
+    .forEach(id => document.getElementById(id).addEventListener("input", readGlobalInputs));
+
+  // Canvas Drag & Drop (widgets existentes + drop do catalogo)
+  const getOledXY = ev => {
+    const r = canvas.getBoundingClientRect();
+    const z = Number(document.getElementById("selZoom").value);
+    return {
+      x: Math.max(0, Math.min(127, Math.floor((ev.clientX - r.left) / z))),
+      y: Math.max(0, Math.min(32,  Math.floor((ev.clientY - r.top) / z)))
+    };
+  };
+
+  canvas.addEventListener("dragover", ev => ev.preventDefault());
+  canvas.addEventListener("drop", ev => {
+    ev.preventDefault();
+    const mid = parseInt(ev.dataTransfer.getData("text/plain"));
+    if (!isNaN(mid)) {
+      const p = getOledXY(ev);
+      addMetricToScreen(mid, p.x, Math.max(10, p.y));
+    }
+  });
+
+  canvas.addEventListener("mousedown", ev => {
+    const p = getOledXY(ev);
+    let hit = -1;
+    for (let i = widgetBoxes.length - 1; i >= 0; i--) {
+      const b = widgetBoxes[i];
+      if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+        hit = b.idx; break;
+      }
+    }
+    if (hit >= 0) {
+      curWid = hit;
+      const w = cfg.screens[curScr].widgets[hit];
+      dragState = { idx: hit, ox: p.x - w.x, oy: p.y - w.y };
+      renderWidgetInspector();
+      renderOLED();
+    } else {
+      curWid = -1;
+      renderWidgetInspector();
+      renderOLED();
+    }
+  });
+
+  window.addEventListener("mousemove", ev => {
+    const p = getOledXY(ev);
+    if (ev.target === canvas) {
+      document.getElementById("coordPill").textContent = `X: ${p.x}  Y: ${p.y}`;
+    }
+    if (!dragState) return;
+    const w = cfg.screens[curScr]?.widgets[dragState.idx];
+    if (!w) return;
+    const snap = document.getElementById("chkSnap").checked ? 2 : 1;
+    let nx = Math.round((p.x - dragState.ox) / snap) * snap;
+    let ny = Math.round((p.y - dragState.oy) / snap) * snap;
+    w.x = Math.max(0, Math.min(127, nx));
+    w.y = Math.max((w.st || 0) > 0 ? 0 : 6, Math.min(32, ny));
+    document.getElementById("wX").value = w.x;
+    document.getElementById("wY").value = w.y;
+    document.getElementById("coordPill").textContent = `X: ${w.x}  Y: ${w.y}`;
+    renderOLED();
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (dragState) {
+      dragState = null;
+      saveDraft();
+    }
+  });
+
+  // Teclado: setas movem widget selecionado, Delete remove
+  window.addEventListener("keydown", ev => {
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+    const w = cfg.screens[curScr]?.widgets[curWid];
+    if (!w) return;
+    const step = ev.shiftKey ? 4 : 1;
+    if (ev.key === "ArrowLeft")  { w.x = Math.max(0, w.x - step);   ev.preventDefault(); }
+    else if (ev.key === "ArrowRight") { w.x = Math.min(127, w.x + step); ev.preventDefault(); }
+    else if (ev.key === "ArrowUp")    { w.y = Math.max(6, w.y - step);   ev.preventDefault(); }
+    else if (ev.key === "ArrowDown")  { w.y = Math.min(32, w.y + step);  ev.preventDefault(); }
+    else if (ev.key === "Delete" || ev.key === "Backspace") {
+      document.getElementById("btnDelW").click();
+      ev.preventDefault();
+      return;
+    } else return;
+    saveDraft();
+    renderWidgetInspector();
+    renderOLED();
+  });
+}
+
+// ============================================================
+// Serializacao Compacta (espelha parseCompactConfig em layout_config.cpp)
+// ============================================================
+function serializeCompact() {
+  readGlobalInputs();
+  const g = cfg.global;
+  const clean = s => String(s || "").replace(/[|\r\n]/g, "");
+  const lines = [
+    `G|${g.injFlow}|${g.injDp}|${g.injDead}|${g.spdCal}|${g.egtWarn}|${g.engWarn}|${g.oilWarn}|${g.oilMin}|${g.contrast}|${g.sleepSec}`
+  ];
+  cfg.screens.forEach((sc, sIdx) => {
+    lines.push(`S|${sIdx}|${clean(sc.name).slice(0, 15)}|${sc.statusBar ? 1 : 0}`);
+    sc.widgets.forEach(w => {
+      lines.push(`W|${sIdx}|${w.m}|${w.x}|${w.y}|${w.f}|${w.d}|${w.fl}|${w.wm}|${w.wv}|${clean(w.p).slice(0, 7)}|${clean(w.s).slice(0, 7)}|${w.st || 0}|${w.bw || 60}|${w.bh || 6}|${w.mn ?? 0}|${w.mx ?? 100}`);
+    });
+  });
+  return lines.join("\n") + "\n";
+}
+
+// ============================================================
+// Comunicacao HTTP Wi-Fi com o ESP32
+// ============================================================
+async function apiFetch(path, opts = {}) {
+  const url = getBaseUrl() + path;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(url, { ...opts, signal: ctrl.signal });
+    clearTimeout(t);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    clearTimeout(t);
+    throw err;
+  }
+}
+
+document.getElementById("btnConn").onclick = async () => {
+  addLog(`Conectando em ${getBaseUrl()}/api/ping ...`);
+  try {
+    const info = await apiFetch("/api/ping");
+    setConnected(true, `Wi-Fi: ${info.ip} (${info.rssi} dBm)`);
+    addLog(`Conectado! Firmware: ${info.fw} | Telas na placa: ${info.screens}`);
+  } catch (e) {
+    setConnected(false, "Wi-Fi: Falha na conexao");
+    if (location.protocol === "https:") {
+      addLog(`Erro ao conectar (${e.message}). Como voce abriu via HTTPS (GitHub Pages), o navegador pode bloquear chamadas para http://192.168.x.x: clique no icone ao lado da URL -> Configuracoes do site -> Conteudo inseguro -> Permitir (e recarregue).`);
+    } else {
+      addLog(`Erro ao conectar: ${e.message}. Verifique se o painel esta na tela WIFI READY e no mesmo Wi-Fi.`);
+    }
+  }
+};
+
+document.getElementById("btnRead").onclick = async () => {
+  try {
+    const data = await apiFetch("/api/config");
+    cfg = data;
+    curScr = 0;
+    curWid = cfg.screens[0]?.widgets.length ? 0 : -1;
+    saveDraft();
+    renderGlobalInputs();
+    renderScreens();
+    renderWidgetInspector();
+    renderOLED();
+    addLog(`Configuracao lida da placa (${cfg.screens.length} telas).`);
+  } catch (e) {
+    addLog(`Erro ao ler da placa: ${e.message}`);
+  }
+};
+
+document.getElementById("btnPreview").onclick = async () => {
+  try {
+    const payload = serializeCompact();
+    await apiFetch("/api/apply", { method: "POST", body: payload });
+    await apiFetch(`/api/preview?screen=${curScr}&sim=1`, { method: "POST" });
+    addLog(`Preview enviado para RAM! OLED exibindo tela #${curScr} ("${cfg.screens[curScr].name}").`);
+  } catch (e) {
+    addLog(`Erro no preview: ${e.message}`);
+  }
+};
+
+document.getElementById("btnPrevOff").onclick = async () => {
+  try {
+    await apiFetch("/api/preview?screen=-1&sim=0", { method: "POST" });
+    addLog("OLED voltou para a tela WIFI READY.");
+  } catch (e) {
+    addLog(`Erro: ${e.message}`);
+  }
+};
+
+document.getElementById("btnSave").onclick = async () => {
+  try {
+    const payload = serializeCompact();
+    await apiFetch("/api/save", { method: "POST", body: payload });
+    await apiFetch(`/api/preview?screen=${curScr}&sim=1`, { method: "POST" });
+    addLog(`Layout salvo na Flash (NVS) do ESP32! (${cfg.screens.length} telas). Pode reiniciar o ESP32 quando terminar.`);
+  } catch (e) {
+    addLog(`Erro ao salvar na placa: ${e.message}`);
+  }
+};
+
+document.getElementById("btnReset").onclick = async () => {
+  if (!confirm("Restaurar o layout padrao de fabrica (7 telas originais)?")) return;
+  cfg = makeDefaultConfig();
+  curScr = 0; curWid = 0;
+  saveDraft();
+  renderGlobalInputs();
+  renderScreens();
+  renderWidgetInspector();
+  renderOLED();
+  addLog("Layout padrao restaurado no editor.");
+  if (connected && confirm("Tambem restaurar e salvar o padrao direto na placa ESP32 agora?")) {
+    try {
+      await apiFetch("/api/reset", { method: "POST" });
+      addLog("Placa resetada para o padrao de fabrica.");
+    } catch (e) {
+      addLog(`Erro ao resetar placa: ${e.message}`);
+    }
+  }
+};
+
+document.getElementById("btnReboot").onclick = async () => {
+  try {
+    await apiFetch("/api/reboot", { method: "POST" });
+    setConnected(false, "Wi-Fi: ESP32 reiniciando...");
+    addLog("ESP32 reiniciando para voltar ao Track Mode (CAN + Bluetooth)!");
+  } catch (e) {
+    addLog(`Erro ao reiniciar: ${e.message}`);
+  }
+};
+
+document.getElementById("btnExp").onclick = () => {
+  readGlobalInputs();
+  const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "e36_dashboard_layout.json";
+  a.click();
+  addLog("Layout exportado para e36_dashboard_layout.json.");
+};
+
+document.getElementById("btnImp").onclick = () => document.getElementById("fileImp").click();
+document.getElementById("fileImp").onchange = ev => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const obj = JSON.parse(fr.result);
+      if (!obj || !Array.isArray(obj.screens) || obj.screens.length === 0) throw new Error("JSON invalido");
+      cfg = obj;
+      curScr = 0; curWid = cfg.screens[0].widgets.length ? 0 : -1;
+      saveDraft();
+      renderGlobalInputs();
+      renderScreens();
+      renderWidgetInspector();
+      renderOLED();
+      addLog(`Layout importado de ${file.name} (${cfg.screens.length} telas).`);
+    } catch (e) {
+      addLog(`Erro ao importar JSON: ${e.message}`);
+    }
+  };
+  fr.readAsText(file);
+  ev.target.value = "";
+};
+
+// ============================================================
+// Boot da UI
+// ============================================================
+const savedIp = localStorage.getItem("e36_dash_ip");
+if (savedIp) document.getElementById("espIp").value = savedIp;
+
+buildSimSliders();
+bindEditorEvents();
+renderGlobalInputs();
+renderCatalog();
+renderScreens();
+renderWidgetInspector();
+renderOLED();
+setInterval(() => {
+  const sc = cfg.screens[curScr];
+  if (sc) {
+    sc.widgets.forEach((w, idx) => {
+      if ((w.st || 0) === 3 || (w.st || 0) === 4) {
+        const info = formatSimMetric(w);
+        const mn = w.mn ?? 0, mx = (w.mx != null && w.mx > mn) ? w.mx : 100;
+        const frac = Math.max(0, Math.min(1, info.hasNum ? (info.num - mn) / (mx - mn) : 0));
+        const key = `${curScr}:${idx}`;
+        let arr = simHistMap.get(key) || [];
+        arr.push(frac);
+        if (arr.length > 64) arr.shift();
+        simHistMap.set(key, arr);
+      }
+    });
+  }
+  renderOLED();
+}, 200); // Mantem animacao de blink e histograma ao vivo
+addLog("Configurador pronto! Monte suas telas offline e, quando quiser enviar, ative o Modo Wi-Fi (OTA/CFG) no painel e clique em Conectar Wi-Fi.");
+</script>
+</body>
+</html>
